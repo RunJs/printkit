@@ -5,7 +5,8 @@
 
 `打印急救箱-v1.3.0-beta.4.exe`（约 15 MB，单文件）双击即可用，不需要装 Python、不需要额外安装运行时、不采集任何数据。发给不懂电脑的同事，他只需要点写着人话的大按钮。
 
-> **GitHub**：[RunJs/printkit](https://github.com/RunJs/printkit) · **下载**：[Releases](https://github.com/RunJs/printkit/releases)（内测版一律标 Pre-release，附件含 exe、微信发送 zip 与 SHA256SUMS）。
+> **GitHub**：[RunJs/printkit](https://github.com/RunJs/printkit) · **下载**：[Releases](https://github.com/RunJs/printkit/releases)（内测版一律标 Pre-release）。
+> Release 附件使用 ASCII 文件名：`PrintKit-v1.3.0-beta.4.exe`、`PrintKit-v1.3.0-beta.4-WeChat.zip`、`SHA256SUMS.txt`；与本地构建的 `打印急救箱-v1.3.0-beta.4.exe` / `-微信发送.zip` 字节完全一致（GitHub 附件名不支持中文，会自动去掉中文）。
 
 > **当前为内测版 v1.3.0-beta.4**：还没在那台真实 Win11 和真实 USB 打印机上验收，按内测处理，不冒充实盘正式版。文件名、exe 版本资源、界面侧栏都带 `beta.4 / 内测` 标记；GitHub 发布时请勾 Pre-release。真机验收通过后再去掉后缀发 `v1.3.0`。
 
@@ -167,7 +168,7 @@
 
 ## 用微信发给别人
 
-微信 PC 端常拦 `.exe`，发 zip 最省事（`dist/打印急救箱-v1.3.0-beta.2-微信发送.zip` 里就一个 exe）：
+微信 PC 端常拦 `.exe`，发 zip 最省事（本地构建为 `dist/打印急救箱-v1.3.0-beta.4-微信发送.zip`，Releases 附件为 `PrintKit-v1.3.0-beta.4-WeChat.zip`，里面就一个 exe）：
 
 1. 发 zip → 对方保存到桌面 → 右键「全部解压缩」→ 双击里面的 exe。
 2. Windows 弹一个框问是否允许，点「是」（唯一必须点的系统弹窗）。

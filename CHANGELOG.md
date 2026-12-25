@@ -83,6 +83,7 @@
 - 实测数据：总览两条建议按钮 `left=896 / width=124` 完全对齐；主机端副标题单行（高 26px）；Linux 左右卡等高（1374px）；主机端 03 在体检后 2 项「体检建议」置顶、3 项「当前已生效」置底且勾选框禁用；勾选 1 项按钮变「应用所选（1 项）」并可点击；连点两次复制日志 toast 容器中仅 1 条；驱动包说明文件成功写入。
 - 冻结测试版（`--test` 无清单）：`/api/status` 返回 `version=1.3.0-beta.4、real=1 / virt=6`，模板版本「内测版 v1.3.0-beta.4」，驱动包说明文件随包生成。
 - 正式 exe：`dist/打印急救箱-v1.3.0-beta.4.exe` 14.82 MB，含 requireAdministrator 清单，版本资源 `FileVersion=1.3.0.0 / ProductVersion=1.3.0-beta.4 / OriginalFilename=打印急救箱-v1.3.0-beta.4.exe`；微信发送 zip 14.65 MB（仅含 exe）；SHA256：exe `cd807172…956a13`，zip `864c84be…5b7cdf`（完整值见 `dist/SHA256SUMS.txt`）。
+- GitHub 发布：`RunJs/printkit`（main 分支已推送）；Release `v1.3.0-beta.4`（Pre-release）附件使用 ASCII 名 `PrintKit-v1.3.0-beta.4.exe`、`PrintKit-v1.3.0-beta.4-WeChat.zip`、`SHA256SUMS.txt`（GitHub 附件名会剥离中文，故与本地中文文件名不同但字节一致）。
 
 ### 仍未实测 / 说明
 
