@@ -1,0 +1,3502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>打印急救箱</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{
+  /* Google / Material 风格设计变量 */
+  --bg:#F8F9FA; --paper:#F8F9FA; --paper-2:#F1F3F4;
+  --surface:#FFFFFF; --card:#FFFFFF; --card-2:#F8F9FA; --surface-2:#F1F3F4; --surface-3:#E8EAED;
+  --ink:#202124; --ink-2:#3C4043; --muted:#5F6368; --faint:#80868B;
+  --line:#DADCE0; --line-2:#E8EAED;
+  --primary:#1A73E8; --primary-2:#1765CC; --primary-ink:#1967D2; --primary-soft:#E8F0FE; --primary-soft-2:#F0F6FE; --primary-line:#D2E3FC;
+  --blue:#1A73E8; --blue-soft:#E8F0FE;
+  --red:#D93025; --red-2:#B3261E; --red-soft:#FCE8E6; --red-ink:#A50E0E; --red-line:#F6C7C2;
+  --green:#188038; --green-soft:#E6F4EA; --green-ink:#0D652D; --green-line:#CEEAD6;
+  --amber:#E37400; --amber-ink:#B06000; --amber-soft:#FEF7E0; --amber-line:#FCE29B;
+  --teal:#007B83; --teal-soft:#E0F2F1;
+  --shadow-1:0 1px 2px 0 rgba(60,64,67,.30),0 1px 3px 1px rgba(60,64,67,.15);
+  --shadow-2:0 1px 3px 0 rgba(60,64,67,.30),0 4px 8px 3px rgba(60,64,67,.15);
+  --sans:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",Roboto,system-ui,sans-serif;
+  --mono:"Cascadia Mono","Consolas","SFMono-Regular","Courier New",monospace;
+  --r:16px; --r-sm:12px;
+  /* 兼容旧引用 */
+  --dark:#202124; --dark-2:#3C4043; --dark-line:#E8EAED;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 var(--sans);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select{font-family:inherit;font-size:inherit;color:inherit}
+button{cursor:pointer}
+code,.mono{font-family:var(--mono)}
+::selection{background:rgba(26,115,232,.20)}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* ---------- 骨架 ---------- */
+.app{display:flex;height:100vh;min-height:0}
+.sidebar{width:248px;flex:0 0 248px;background:var(--surface);color:var(--ink-2);display:flex;flex-direction:column;border-right:1px solid var(--line-2);position:relative;z-index:5}
+.brand{display:flex;align-items:center;gap:12px;padding:22px 18px 18px}
+.seal{width:42px;height:42px;flex:0 0 42px;background:var(--primary);color:#fff;border-radius:12px;display:grid;place-items:center;font:800 21px/1 var(--sans);box-shadow:var(--shadow-1)}
+.brand-txt{display:flex;flex-direction:column;line-height:1.35}
+.brand-txt strong{font-size:17px;color:var(--ink);font-weight:700;letter-spacing:.02em}
+.brand-txt span{font-size:12px;color:var(--muted);letter-spacing:.02em}
+.nav{flex:1;overflow-y:auto;padding:6px 0 10px}
+.nav::-webkit-scrollbar{width:0}
+.nav-group{font-size:12px;color:var(--faint);padding:16px 22px 6px;font-weight:600;letter-spacing:.02em;line-height:1.5}
+.nav-item{display:flex;align-items:center;gap:10px;width:calc(100% - 20px);margin:1px 10px;background:none;border:0;text-align:left;padding:10px 14px;color:var(--ink-2);border-radius:999px;transition:background .15s,color .15s;font-size:14.5px;font-weight:500}
+.nav-item .no{font:600 11.5px/1 var(--mono);color:var(--faint);width:20px;transition:color .15s}
+.nav-item:hover{background:var(--surface-2);color:var(--ink)}
+.nav-item.active{background:var(--primary-soft);color:var(--primary-ink);font-weight:700}
+.nav-item.active .no{color:var(--primary-ink)}
+.side-foot{padding:12px 16px 16px;border-top:1px solid var(--line-2)}
+.side-note{font-size:12.5px;color:var(--muted);letter-spacing:.01em;margin:0 0 10px 4px}
+.btn-exit{display:block;width:100%;background:var(--surface);border:1px solid var(--line);color:var(--ink-2);border-radius:999px;padding:9px 12px;font-size:13.5px;font-weight:600;transition:.15s}
+.btn-exit:hover{border-color:#C6C9CD;background:var(--surface-2);color:var(--ink)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 32px;border-bottom:1px solid var(--line-2);background:rgba(255,255,255,.94);backdrop-filter:blur(8px);flex:0 0 auto}
+.crumb .kicker{font:600 12px/1 var(--sans);letter-spacing:.10em;color:var(--primary);display:block;margin-bottom:6px}
+.crumb h1{margin:0;font-size:22px;font-weight:600;letter-spacing:0;color:var(--ink)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:500;color:var(--ink-2);white-space:nowrap;transition:.15s}
+.chip:hover{border-color:#C6C9CD;background:var(--surface-2)}
+.led{width:8px;height:8px;border-radius:50%;background:#9AA0A6;flex:0 0 8px}
+.led-ink{background:var(--primary)}
+.chip.ok .led,.led.ok{background:#34A853}
+.chip.bad .led,.led.bad{background:var(--red)}
+.chip.warn .led,.led.warn{background:#F9AB00}
+
+.content{flex:1;overflow-y:auto;padding:28px 32px 60px;background:var(--bg);scroll-behavior:smooth}
+.content::-webkit-scrollbar{width:10px}
+.content::-webkit-scrollbar-thumb{background:#DADCE0;border-radius:8px;border:2px solid var(--bg)}
+.page{display:none;max-width:1040px;margin:0 auto}
+.page.active{display:block;animation:rise .24s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+
+/* ---------- 通用元件 ---------- */
+.kicker{font:600 12px/1 var(--sans);letter-spacing:.10em;color:var(--primary);text-transform:uppercase}
+.page-head{margin-bottom:22px}
+.page-head h2{margin:8px 0 8px;font-size:28px;font-weight:600;letter-spacing:0;line-height:1.3;color:var(--ink)}
+.page-head p{margin:0;color:var(--muted);max-width:820px;font-size:15px;line-height:1.7;text-wrap:pretty}
+.section-head{display:flex;align-items:center;gap:12px;margin:30px 0 14px}
+.section-head h3{margin:0;font-size:17px;font-weight:600;letter-spacing:.01em}
+.section-head span{font-size:13.5px;color:var(--muted)}
+.section-head::after{content:"";flex:1;height:1px;background:var(--line-2)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:10px 20px;font-size:14.5px;font-weight:600;border:1px solid transparent;transition:background .15s,border-color .15s,box-shadow .15s;white-space:nowrap;line-height:1.3}
+.btn .arr{font-family:var(--sans);font-weight:600;transition:transform .15s}
+.btn:hover .arr{transform:translateX(2px)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+.btn-primary:hover:not(:disabled){background:var(--primary-2);box-shadow:0 1px 2px rgba(26,115,232,.30),0 2px 6px rgba(26,115,232,.22)}
+.btn-danger{background:var(--red);color:#fff;border-color:var(--red)}
+.btn-danger:hover:not(:disabled){background:var(--red-2);box-shadow:0 1px 2px rgba(217,48,37,.28)}
+.btn-ghost{background:var(--surface);border-color:var(--line);color:var(--primary-ink)}
+.btn-ghost:hover:not(:disabled){background:var(--primary-soft-2);border-color:var(--primary-line)}
+.btn-sm{padding:7px 14px;font-size:13.5px}
+.btn-lg{padding:12px 24px;font-size:15.5px}
+.btn.is-busy{opacity:.85;cursor:progress}
+.spinner{width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:currentColor;border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
+.btn-ghost .spinner,.btn-exit .spinner{border-color:rgba(26,115,232,.22);border-top-color:var(--primary)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.linkbtn{background:none;border:0;padding:0;color:var(--primary-ink);font-weight:600;font-size:13.5px;margin-left:4px}
+.linkbtn:hover{text-decoration:underline;text-underline-offset:3px}
+.hint{font-size:13.5px;color:var(--muted);margin:10px 0 0;line-height:1.7}
+.muted{color:var(--muted)}
+.small{font-size:13.5px}
+
+.card{background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:var(--shadow-1);padding:24px 26px;margin-bottom:18px;position:relative}
+.card-h{display:flex;gap:14px;align-items:flex-start;margin-bottom:18px}
+.card-h .idx{flex:0 0 34px;width:34px;height:34px;border-radius:50%;background:var(--primary-soft);color:var(--primary-ink);display:grid;place-items:center;font:700 14px/1 var(--sans);letter-spacing:0;margin-top:1px}
+.card-h.no-idx .idx{display:none}
+.card-h h4{margin:3px 0 5px;font-size:17px;font-weight:600;color:var(--ink);letter-spacing:0}
+.card-h p{margin:0;color:var(--muted);font-size:14px;max-width:760px;line-height:1.65}
+.card-b{min-height:10px}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:stretch}
+.grid-2>.card{margin-bottom:18px}
+.grid-2>.card{display:flex;flex-direction:column}
+.grid-2>.card>.card-b{flex:1;display:flex;flex-direction:column;align-items:flex-start}
+.grid-2>.card>.card-b>*{max-width:100%}
+.grid-2>.card>.card-b>.result-slot{width:100%}
+
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;min-width:0}
+.field>span{font-size:14px;font-weight:600;color:var(--ink-2);letter-spacing:.01em}
+.field>span em{font-style:normal;font-weight:400;color:var(--muted);margin-left:6px;font-size:13px}
+.field input{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:11px 13px;font-size:15.5px;transition:border-color .15s,box-shadow .15s;width:100%}
+.field input:hover{border-color:#BDC1C6}
+.field input::placeholder{color:#70757A;opacity:1}
+.field input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(26,115,232,.14);outline:none}
+.field input:disabled{background:var(--surface-2);color:var(--faint)}
+.field-row{display:flex;gap:12px;align-items:flex-end}
+.field-row .grow{flex:1}
+.field-row .w-port{width:104px;flex:0 0 104px}
+.btn-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+
+.result-slot{margin-top:14px;width:100%}
+.result-slot:empty{margin-top:0}
+.result{border-left:3px solid var(--green);background:var(--green-soft);border-radius:10px;padding:13px 16px}
+.result-bad{border-left-color:var(--red);background:var(--red-soft)}
+.result-head{display:flex;gap:11px;align-items:flex-start}
+.res-mark{flex:0 0 24px;width:24px;height:24px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;font:700 13px/1 var(--mono);margin-top:1px}
+.result-bad .res-mark{background:var(--red)}
+.result-head strong{font-size:15px;font-weight:600;display:block;word-break:break-word}
+.res-err{margin:4px 0 0;font:13px/1.65 var(--mono);color:var(--red-ink);word-break:break-word}
+.res-lines{list-style:none;margin:9px 0 0;padding:9px 0 0;border-top:1px solid var(--line)}
+.res-lines li{font-size:13.8px;color:var(--ink-2);padding:2px 0 2px 14px;position:relative;word-break:break-word}
+.res-lines li::before{content:"";position:absolute;left:1px;top:11px;width:5px;height:5px;background:#BDC1C6;border-radius:50%}
+.res-advice{margin-top:11px;display:flex;flex-direction:column;gap:8px}
+.advice{display:flex;gap:16px;align-items:center;justify-content:flex-start;background:var(--surface);border:1px solid var(--line-2);border-left:3px solid var(--primary);border-radius:10px;padding:12px 15px}
+.advice-main{min-width:0;flex:0 1 auto}
+.advice-main strong{font-size:15.5px;font-weight:600;display:block;line-height:1.45;color:var(--ink)}
+.advice-main p{margin:3px 0 0;font-size:14px;color:var(--muted);word-break:break-word;line-height:1.65}
+.advice>button{flex:0 0 auto}
+.advice-err{border-left-color:var(--red)}
+.advice-warn{border-left-color:var(--amber)}
+.advice-ok{border-left-color:var(--green)}
+.advice-info{border-left-color:var(--primary)}
+.advice-steps{margin:8px 0 2px 20px;padding:0;font-size:14px;color:var(--ink-2);line-height:1.75}
+.advice-steps li{margin-bottom:4px}
+
+.empty-state{border:1.5px dashed #BDC1C6;border-radius:12px;padding:24px 18px;text-align:center;color:var(--muted);font-size:14.5px;background:var(--surface);line-height:1.75}
+.empty-state span{font-size:13.5px;color:var(--muted)}
+
+details.fold{margin-top:14px;border-top:1px solid var(--line-2);padding-top:11px}
+details.fold>summary{cursor:pointer;font-size:14px;color:var(--ink-2);font-weight:600;list-style:none;display:flex;align-items:center;gap:7px;user-select:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"+";font-family:var(--sans);font-weight:700;color:var(--primary);width:12px}
+details.fold[open]>summary::before{content:"–"}
+details.fold>summary:hover{color:var(--ink)}
+
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-size:12.5px;letter-spacing:.02em;color:var(--muted);font-weight:600;padding:0 10px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:10px 10px 10px 0;border-bottom:1px solid var(--line-2);vertical-align:top;word-break:break-word}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover{background:#FAFBFD}
+.tbl .mono{font-size:13.5px}
+.tbl-sm td{padding:8px 8px 8px 0}
+.tbl-wrap{overflow-x:auto;margin-top:4px}
+
+.pill{display:inline-block;font-size:12.5px;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap;letter-spacing:.01em}
+.pill-ok{background:var(--green-soft);color:var(--green-ink)}
+.pill-bad{background:var(--red-soft);color:var(--red-ink)}
+.pill-warn{background:var(--amber-soft);color:var(--amber-ink)}
+.pill-neutral{background:var(--surface-2);color:var(--muted)}
+.pill-blue{background:var(--primary-soft);color:var(--primary-ink)}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border:0;background:var(--surface-2);border-radius:999px;color:var(--muted);white-space:nowrap;margin-left:4px}
+.tag.tag-risk{background:var(--red-soft);color:var(--red-ink)}
+.tag.tag-blue{background:var(--primary-soft);color:var(--primary-ink)}
+
+/* ---------- 首页 ---------- */
+.ov-panel{background:var(--surface);border:1px solid var(--line-2);border-radius:16px;box-shadow:var(--shadow-1);padding:18px 24px 22px}
+.ov-panel-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.ov-panel-title{font:600 16px/1.3 var(--sans);letter-spacing:0;color:var(--ink)}
+.stat-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.stat-tile{background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:15px 16px 16px;min-width:0}
+.stat-tile .k{font-size:13.5px;font-weight:500;color:var(--muted);letter-spacing:.01em}
+.stat-tile .v{font-size:26px;font-weight:700;line-height:1.3;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.stat-tile .v small{font-size:15px;font-weight:600;margin-left:3px}
+.stat-tile .s{font-size:13.5px;color:var(--muted);margin-top:3px;line-height:1.55}
+.stat-tile.tone-ok .v{color:var(--green)}
+.stat-tile.tone-bad .v{color:var(--red)}
+.stat-tile.tone-warn .v{color:var(--amber-ink)}
+@media (max-width:760px){
+  .stat-row{grid-template-columns:1fr}
+}
+
+.report.empty{padding:26px;border:1.5px dashed #BDC1C6;border-radius:14px;text-align:center;color:var(--muted);background:var(--surface);font-size:14.5px}
+.verdict{display:flex;align-items:center;gap:16px;padding:18px 20px;border-radius:14px;border:1px solid var(--line-2);border-left:4px solid var(--green);background:var(--surface);box-shadow:var(--shadow-1);margin-bottom:16px}
+.verdict-warn{border-left-color:var(--amber)}
+.verdict-err{border-left-color:var(--red)}
+.verdict-mark{width:46px;height:46px;flex:0 0 46px;border-radius:50%;display:grid;place-items:center;font:700 20px/1 var(--sans);background:var(--green);color:#fff}
+.verdict-warn .verdict-mark{background:var(--amber)}
+.verdict-err .verdict-mark{background:var(--red)}
+.verdict-txt{flex:1;min-width:0}
+.verdict-txt h3{margin:0 0 3px;font-size:19px;font-weight:600}
+.verdict-txt p{margin:0;font-size:14.5px;color:var(--muted)}
+.verdict-meta{text-align:right;flex:0 0 auto}
+.verdict-meta span{display:block;font-size:12px;letter-spacing:.04em;color:var(--muted)}
+.verdict-meta b{font:600 14px/1.4 var(--mono)}
+.advice-list{display:flex;flex-direction:column;gap:10px;margin-bottom:20px}
+.advice-list>.advice{display:grid;grid-template-columns:540px max-content;justify-content:start;align-items:center;column-gap:18px;padding:13px 16px}
+.advice-list>.advice-main{flex:none}
+.advice-list>.advice>button{justify-self:start;min-width:124px}
+@media (max-width:1060px){
+  .advice-list>.advice{grid-template-columns:minmax(0,1fr) auto}
+}
+@media (max-width:700px){
+  .advice-list>.advice{grid-template-columns:1fr;row-gap:10px}
+}
+
+.report-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;align-items:stretch}
+.rcard{background:var(--surface);border:1px solid var(--line-2);border-radius:14px;box-shadow:var(--shadow-1);padding:18px 20px}
+.rcard h5{margin:0 0 12px;font-size:15.5px;letter-spacing:0;color:var(--ink);font-weight:600;display:flex;justify-content:flex-start;align-items:baseline;gap:9px;flex-wrap:wrap}
+.rcard h5 em{font-style:normal;letter-spacing:0;font-weight:400;font-size:13.5px;color:var(--muted)}
+.kv-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line-2);font-size:14.5px}
+.kv-row:last-child{border-bottom:0}
+.kv-k{color:var(--ink-2)}
+.kv-k small{color:var(--muted);margin-left:7px;font-size:13px}
+.kv-right{display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+.kv-right code{font-size:13.5px;color:var(--ink);background:var(--surface-2);padding:2px 7px;border-radius:6px}
+.portchips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px}
+.portchips .pc{font:700 13px/1 var(--mono);padding:6px 10px;border-radius:999px;background:var(--green-soft);color:var(--green-ink);border:1px solid var(--green-line)}
+.rcard .tbl td{padding:8px 8px 8px 0}
+.virt-fold{margin-top:14px;border-top:1px solid var(--line-2);padding-top:11px}
+.virt-fold>summary{cursor:pointer;font-size:14px;color:var(--ink-2);font-weight:600;padding:2px 0}
+.virt-fold>summary:hover{color:var(--ink)}
+.virt-fold .tbl-wrap{margin-top:8px}
+
+/* ---------- 主机端 ---------- */
+.mini-status{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;font-size:14.5px;color:var(--ink-2);background:var(--bg);border:1px solid var(--line-2);border-radius:10px;padding:11px 14px;margin-bottom:14px;width:100%}
+.mini-status b{font-weight:600}
+.card-alert{border-color:var(--line-2)}
+.card-alert .card-h .idx{background:var(--amber-soft);color:var(--amber-ink)}
+.alert-strip{display:flex;gap:10px;align-items:flex-start;background:var(--amber-soft);border:1px solid var(--amber-line);color:#7A4B00;border-radius:10px;padding:11px 14px;font-size:14px;line-height:1.7;margin-bottom:14px}
+.alert-strip b{font-weight:700}
+.compat-list{display:flex;flex-direction:column;gap:9px}
+.opt{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:13px 15px;cursor:pointer;transition:border-color .14s,background .14s;width:100%}
+.opt:hover{border-color:#BDC1C6;background:#FCFCFD}
+.opt.checked{border-color:var(--primary);background:#F4F8FE}
+.opt input[type=checkbox]{width:18px;height:18px;margin:3px 0 0;accent-color:var(--primary);flex:0 0 18px}
+.opt.is-done{background:var(--bg);border-color:var(--line-2);cursor:default}
+.opt.is-done:hover{background:var(--bg);border-color:var(--line-2)}
+.opt.is-done .opt-title strong{color:var(--muted)}
+.opt.is-done .opt-body p{color:var(--faint)}
+.opt.is-done .opt-body code{color:var(--faint)}
+.opt.is-done .tag-risk{background:var(--surface-2);color:var(--faint)}
+.opt-flag{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--primary-soft);color:var(--primary-ink);white-space:nowrap}
+.opt-flag.opt-done{background:var(--green-soft);color:var(--green-ink)}
+.opt-body{min-width:0;flex:1}
+.opt-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.opt-title strong{font-size:15.5px;font-weight:600}
+.opt-body p{margin:5px 0 6px;font-size:14px;color:var(--ink-2);line-height:1.65}
+.opt-body code{display:block;font-size:12.5px;color:var(--muted);word-break:break-all}
+.compat-note{margin:12px 0 0;font-size:13.5px;color:var(--muted);line-height:1.7}
+.compat-foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
+.compat-foot .hint{margin:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;background:var(--surface);padding:2px}
+.seg-btn{background:transparent;border:0;padding:8px 14px;font-size:14px;color:var(--ink-2);font-weight:500;border-radius:999px}
+.seg-btn.active{background:var(--primary-soft);color:var(--primary-ink);font-weight:700}
+.btn-row .seg{margin-right:2px}
+.share-item{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--line-2)}
+.share-item:last-child{border-bottom:0}
+.share-unc{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.share-unc code{font-size:15px;font-weight:600;background:var(--surface-2);padding:4px 14px;border-radius:999px;user-select:all}
+.share-meta{font-size:13.5px;color:var(--muted);margin-top:5px}
+.iconbtn{background:var(--surface);border:1px solid var(--line);border-radius:999px;font-size:12.5px;font-weight:600;padding:4px 12px;color:var(--primary-ink)}
+.iconbtn:hover{border-color:var(--primary-line);background:var(--primary-soft-2)}
+.share-side{text-align:right;flex:0 0 auto}
+.mini-label{display:block;font-size:12px;letter-spacing:.02em;color:var(--muted);margin-bottom:2px}
+.share-side code{font-size:14px}
+.fw-state{font-size:14.5px;color:var(--ink-2);margin:0 0 14px;display:flex;flex-wrap:wrap;gap:8px 18px;line-height:1.7}
+.fw-state span b{font-weight:600}
+
+/* ---------- 客户端 ---------- */
+.method-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:stretch}
+.method{padding-top:0;overflow:hidden;display:flex;flex-direction:column;margin-bottom:18px}
+.method>*{min-width:0}
+.method-band{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:0 -26px 16px;padding:15px 26px;background:var(--bg);border-bottom:1px solid var(--line-2)}
+.method-band h4{margin:0;font-size:17px;font-weight:600}
+.method-band .method-tag{margin-left:auto;font-size:13px;color:var(--muted)}
+.badge{font:700 12px/1 var(--sans);letter-spacing:.02em;padding:5px 11px;border-radius:999px;background:var(--primary-soft);color:var(--primary-ink)}
+.badge-ink{background:var(--primary);color:#fff}
+.method-b{border-color:var(--primary-line)}
+.method-b .method-band{background:var(--primary-soft-2);border-bottom-color:var(--primary-line)}
+.method-desc{margin:0 0 16px;font-size:14.5px;color:var(--muted);line-height:1.7}
+
+/* ---------- 错误速查（独立成页） ---------- */
+.err-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.err-search{flex:1;min-width:260px;position:relative}
+.err-search input{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:13px 16px 13px 44px;font-size:16px;transition:border-color .15s,box-shadow .15s}
+.err-search input::placeholder{color:#70757A;opacity:1}
+.err-search input:hover{border-color:#BDC1C6}
+.err-search input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(26,115,232,.14);outline:none}
+.err-search svg{position:absolute;left:15px;top:50%;transform:translateY(-50%);width:20px;height:20px;color:var(--muted);pointer-events:none}
+.err-cats{display:flex;gap:8px;flex-wrap:wrap}
+.err-cat{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:8px 15px;font-size:14px;font-weight:500;color:var(--ink-2);transition:.14s}
+.err-cat:hover{background:var(--surface-2)}
+.err-cat.active{background:var(--primary-soft);color:var(--primary-ink);border-color:var(--primary-line);font-weight:700}
+.err-count{font-size:13.5px;color:var(--muted);margin:2px 0 12px}
+.err-count b{color:var(--ink)}
+.codebook .cb{background:var(--surface);border:1px solid var(--line-2);border-radius:12px;margin-bottom:8px;overflow:hidden;transition:box-shadow .15s,border-color .15s}
+.codebook .cb[open]{border-color:var(--line);box-shadow:var(--shadow-1)}
+.codebook .cb>summary{list-style:none;cursor:pointer;padding:13px 16px;display:flex;align-items:center;gap:11px;font-size:15.5px;font-weight:600;user-select:none;flex-wrap:wrap;line-height:1.5}
+.codebook .cb>summary::-webkit-details-marker{display:none}
+.codebook .cb>summary::after{content:"+";margin-left:auto;font-family:var(--sans);color:var(--primary);font-weight:600;font-size:19px;line-height:1}
+.codebook .cb[open]>summary::after{content:"–"}
+.codebook .cb>summary .code{font:600 13px/1.2 var(--mono);color:var(--ink);background:var(--surface-2);padding:5px 9px;border-radius:6px;flex:0 0 auto;white-space:nowrap}
+.codebook .cb>summary .code.code-plain{font:600 13.5px/1.3 var(--sans);color:var(--ink-2);background:var(--surface-2)}
+.codebook .cb>summary .cb-title{flex:1;min-width:180px}
+.cb-where{font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:999px;white-space:nowrap;border:0;color:var(--muted);background:var(--surface-2)}
+.cb-where.w-host{background:var(--primary-soft);color:var(--primary-ink)}
+.cb-where.w-client{background:var(--amber-soft);color:var(--amber-ink)}
+.cb-where.w-both{background:var(--surface-2);color:var(--muted)}
+.cb-where.w-linux{background:var(--green-soft);color:var(--green-ink)}
+.cb-where.w-local{background:var(--red-soft);color:var(--red-ink)}
+.codebook .cb>summary:hover{background:var(--surface-2)}
+.cb-body{padding:4px 16px 16px;border-top:1px solid var(--line-2);font-size:14.5px;color:var(--ink-2);line-height:1.78}
+.cb-body .cb-cause{margin:11px 0 2px}
+.cb-body .cb-cause b{color:var(--ink)}
+.cb-body ol{margin:8px 0 0 20px;padding:0}
+.cb-body li{margin-bottom:5px}
+.cb-body .cb-actions{margin-top:12px;display:flex;gap:10px;flex-wrap:wrap}
+.err-empty{border:1.5px dashed #BDC1C6;border-radius:12px;padding:26px;text-align:center;color:var(--muted);background:var(--surface);font-size:14.5px;line-height:1.8}
+
+/* ---------- Linux ---------- */
+.uos-grid{display:grid;grid-template-columns:380px minmax(0,1fr);gap:18px;align-items:stretch}
+.uos-grid>.uos-form,.uos-grid>.uos-card{align-self:stretch;margin-bottom:0;box-sizing:border-box}
+.uos-form{display:flex;flex-direction:column}
+.uos-form>.fold{flex:1}
+.uos-card{background:var(--surface);border:1px solid var(--line-2);border-radius:var(--r);padding:24px 26px;box-shadow:var(--shadow-1)}
+.uos-card.empty{display:grid;place-items:center;border:1.5px dashed #BDC1C6;background:var(--surface);color:var(--muted);text-align:center;font-size:15.5px;line-height:1.8;padding:30px}
+.uos-doc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:16px}
+.uos-doc-head h3{margin:0 0 4px;font-size:20px;font-weight:600;letter-spacing:.01em}
+.uos-doc-head .meta{font-size:13.5px;color:var(--muted);line-height:1.8}
+.uos-doc-head .meta code{background:var(--surface-2);padding:1px 6px;border-radius:5px;font-size:13px;color:var(--ink)}
+.uos-stamp{flex:0 0 auto;border:1.5px solid var(--primary);color:var(--primary);border-radius:8px;padding:5px 10px;font:600 11.5px/1.3 var(--sans);letter-spacing:.06em;text-align:center;opacity:1}
+.uos-prereq{background:var(--amber-soft);border:1px solid var(--amber-line);color:#7A4B00;border-radius:10px;padding:11px 14px;font-size:14px;line-height:1.7;margin-bottom:16px;display:flex;gap:10px;align-items:flex-start}
+.uos-prereq b{font-weight:700}
+.uos-sec{font-size:12.5px;letter-spacing:.06em;color:var(--muted);font-weight:600;margin:18px 0 9px;text-transform:uppercase}
+.uri-row{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:9px 10px 9px 12px;margin-bottom:7px}
+.uri-row .lvl{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--primary);color:#fff;flex:0 0 auto}
+.uri-row.alt .lvl{background:var(--primary-soft);color:var(--primary-ink)}
+.uri-row code{flex:1;font-size:14px;word-break:break-all;user-select:all}
+.uri-row .iconbtn{flex:0 0 auto}
+.uos-steps{margin:0;padding:0 0 0 2px;list-style:none;counter-reset:us}
+.uos-steps li{counter-increment:us;position:relative;padding:0 0 9px 30px;font-size:14.5px;color:var(--ink-2);line-height:1.7}
+.uos-steps li::before{content:counter(us);position:absolute;left:0;top:2px;width:21px;height:21px;border-radius:50%;background:var(--primary-soft);font:700 12px/21px var(--sans);text-align:center;color:var(--primary-ink)}
+.uos-steps li b{font-weight:600;color:var(--ink)}
+.uos-pre{background:var(--surface-2);color:var(--ink);border:1px solid var(--line-2);border-radius:10px;padding:13px 15px;font:13px/1.8 var(--mono);overflow-x:auto;margin:0 0 8px;white-space:pre}
+.uos-pit{margin:0;padding-left:20px;font-size:14px;color:var(--ink-2);line-height:1.75}
+.uos-pit li{margin-bottom:5px}
+.uos-foot{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--line-2)}
+
+/* ---------- 连通探测 ---------- */
+.probe-bar{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
+.probe-bar .field{flex:1;margin-bottom:0;min-width:240px}
+.probe-res{margin-top:4px}
+.probe-tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:14px 0 16px}
+.ptile{border:1px solid var(--line-2);border-radius:12px;background:var(--surface);padding:12px 13px;box-shadow:var(--shadow-1)}
+.ptile .p-port{font:700 20px/1.2 var(--mono);letter-spacing:-.02em}
+.ptile .p-name{font-size:13px;color:var(--muted);margin-top:3px}
+.ptile .p-state{font-size:13px;font-weight:700;margin-top:8px;display:flex;align-items:center;gap:6px}
+.ptile.open{border-color:var(--green-line);background:var(--green-soft)}
+.ptile.open .p-state{color:var(--green-ink)}
+.ptile.closed .p-state{color:var(--red-ink)}
+.ptile .p-state i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+
+/* ---------- 驱动仓库 / 应急包 / 日志 ---------- */
+.vault-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:stretch;margin-bottom:18px}
+.vault-grid>.card{display:flex;flex-direction:column;margin-bottom:0}
+.vault-grid>.card>.card-b{flex:1;display:flex;flex-direction:column;align-items:flex-start}
+.vault-list{display:flex;flex-direction:column;gap:8px;width:100%}
+.vault-drv{border:1px solid var(--line-2);background:var(--bg);border-radius:12px;padding:11px 14px;width:100%}
+.vault-drv b{font-size:15px;display:block;line-height:1.45}
+.vault-drv span{font-size:13.5px;color:var(--muted);display:block;margin-top:2px}
+.vault-drv .vault-used{font-size:13px;color:var(--green-ink);font-weight:600;margin-top:5px}
+.vault-drv .vault-idle{font-size:13px;color:var(--muted);margin-top:5px}
+.files-cell b{font-size:15.5px;line-height:1.45}
+.files-models{font-size:13.5px;color:var(--muted);margin-top:3px;line-height:1.55}
+.files-match{display:inline-block;margin-top:5px;font-size:12.5px;font-weight:600;color:var(--green-ink);background:var(--green-soft);border-radius:999px;padding:2px 9px}
+.vault-up .hint{margin-top:10px}
+.pathbar{display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;background:var(--surface-2);border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;margin-bottom:14px}
+.pathbar code{font-size:13.5px;color:var(--ink);word-break:break-all;flex:1;min-width:200px;user-select:all}
+.pathbar .path-label{font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.ext{display:inline-block;font:700 11px/1 var(--mono);letter-spacing:.04em;padding:4px 7px;border-radius:6px;text-transform:uppercase;background:var(--surface-3);color:var(--ink-2)}
+.ext-inf{background:var(--primary-soft);color:var(--primary-ink)}
+.ext-deb{background:var(--teal-soft);color:var(--teal)}
+.ext-zip,.ext-exe,.ext-msi{background:var(--amber-soft);color:var(--amber-ink)}
+.kit-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:stretch}
+.kit-grid>.card{margin-bottom:18px}
+.tree{background:var(--bg);color:var(--ink-2);border:1px solid var(--line-2);border-radius:12px;padding:18px 20px;font:13px/1.85 var(--mono);overflow-x:auto;margin:0;white-space:pre}
+.tree .t-dir{color:var(--primary-ink)}
+.tree .t-cmt{color:var(--faint)}
+.tree .t-file{color:var(--ink)}
+.kit-files{list-style:none;margin:12px 0 0;padding:0}
+.kit-files li{font-size:14px;padding:4px 0 4px 16px;position:relative;color:var(--ink-2);word-break:break-all}
+.kit-files li::before{content:"›";position:absolute;left:2px;color:var(--primary);font-family:var(--sans);font-weight:700}
+.log-console{background:var(--bg);border:1px solid var(--line-2);border-radius:12px;height:440px;overflow-y:auto;padding:14px 16px;font:13px/1.8 var(--mono);color:var(--ink-2)}
+.log-console:empty::before{content:"暂无日志";color:var(--faint)}
+.lg{padding:1px 0;word-break:break-word;white-space:pre-wrap}
+.lg-ok{color:var(--green-ink)}
+.lg-err{color:var(--red-ink)}
+.lg-info{color:var(--ink-2)}
+.log-console::-webkit-scrollbar{width:8px}
+.log-console::-webkit-scrollbar-thumb{background:#DADCE0;border-radius:4px}
+
+/* ---------- 弹层 ---------- */
+#toasts{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:80;pointer-events:none;max-width:min(560px,calc(100vw - 32px))}
+.toast{background:#323232;color:#F1F3F4;padding:12px 18px;border-radius:8px;font-size:14px;line-height:1.55;box-shadow:0 3px 5px -1px rgba(60,64,67,.28),0 6px 10px rgba(60,64,67,.15);max-width:100%;animation:toastIn .2s ease both;word-break:break-word}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.modal-mask{position:fixed;inset:0;background:rgba(32,33,36,.5);backdrop-filter:blur(2px);display:grid;place-items:center;z-index:90;padding:20px}
+.modal-mask[hidden]{display:none}
+.modal{background:var(--surface);border-radius:16px;width:min(540px,100%);padding:24px 26px 20px;border-top:0;box-shadow:0 8px 24px rgba(60,64,67,.25),0 24px 48px rgba(60,64,67,.18);animation:rise .2s ease both}
+.modal-k{font:600 12px/1 var(--sans);letter-spacing:.08em;color:var(--primary);text-transform:uppercase}
+.modal h3{margin:8px 0 10px;font-size:20px;font-weight:600}
+.modal p{margin:0;font-size:15px;color:var(--ink-2);line-height:1.8;word-break:break-word}
+.modal p code{background:var(--surface-2);padding:1px 6px;border-radius:5px;font-size:13.5px;color:var(--ink)}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+.bye{position:fixed;inset:0;background:var(--bg);z-index:200;display:grid;place-items:center;text-align:center;padding:30px}
+.bye .seal{margin:0 auto 18px}
+.bye h2{margin:0 0 8px;font-size:26px;font-weight:600}
+.bye p{margin:0;color:var(--muted);font-size:15px}
+
+/* ---------- 自适应 ---------- */
+@media (max-width:1180px){
+  .uos-grid{grid-template-columns:1fr}
+  .probe-tiles{grid-template-columns:repeat(3,1fr)}
+}
+@media (max-width:960px){
+  body{overflow:auto}
+  .app{flex-direction:column;height:auto;min-height:100vh}
+  .sidebar{width:100%;flex:0 0 auto;border-right:0;border-bottom:1px solid var(--line-2)}
+  .brand{padding:14px 16px 8px}
+  .nav{display:flex;overflow-x:auto;padding:4px 8px 10px;gap:4px}
+  .nav-group{display:none}
+  .nav-item{white-space:nowrap;padding:7px 14px;width:auto;margin:0;border-radius:999px}
+  .side-foot{display:flex;align-items:center;justify-content:space-between;padding:8px 16px 12px}
+  .side-note{margin:0}
+  .btn-exit{width:auto;padding:6px 16px;margin-bottom:8px}
+  .topbar{padding:12px 18px;flex-wrap:wrap;position:sticky;top:0;z-index:6}
+  .chips{justify-content:flex-start}
+  .content{overflow:visible;padding:20px 18px 48px}
+  .grid-2,.method-grid,.kit-grid,.report-grid,.vault-grid{grid-template-columns:1fr}
+  .advice-list>.advice{grid-template-columns:minmax(0,1fr) auto}
+}
+
+/* ---------- 傻瓜向导 ---------- */
+body.wiz-on{overflow:auto}
+body.wiz-on .app{display:none}
+.wiz{display:none;min-height:100vh;flex-direction:column;background:var(--bg)}
+body.wiz-on .wiz{display:flex}
+.wz-top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 26px;border-bottom:1px solid var(--line-2);background:rgba(255,255,255,.94);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
+.wz-brand{display:flex;align-items:center;gap:11px}
+.wz-brand .seal{width:38px;height:38px;flex:0 0 38px;font-size:19px;border-radius:10px}
+.wz-brand strong{display:block;font-size:16.5px;font-weight:700;letter-spacing:.02em;line-height:1.3;color:var(--ink)}
+.wz-brand span{font-size:12px;color:var(--muted)}
+.wz-top-r{display:flex;align-items:center;gap:4px}
+.wz-link{background:none;border:0;border-radius:999px;padding:8px 14px;font-size:14px;color:var(--primary-ink);font-weight:600}
+.wz-link:hover{background:var(--primary-soft-2)}
+.wz-body{flex:1;width:100%;max-width:920px;margin:0 auto;padding:40px 24px 72px}
+.wz-page{display:none}
+.wz-page.active{display:block;animation:rise .24s ease both}
+.wz-back{background:none;border:0;color:var(--primary-ink);font-weight:600;font-size:14.5px;padding:4px 0;margin-bottom:12px}
+.wz-back:hover{text-decoration:underline;text-underline-offset:3px}
+.wz-h{margin:0 0 10px;font-size:32px;font-weight:600;letter-spacing:0;line-height:1.35;color:var(--ink)}
+.wz-h em{font-style:normal;color:var(--primary)}
+.wz-sub{margin:0 0 22px;font-size:16px;color:var(--muted);line-height:1.8;max-width:780px}
+.wz-cards{display:flex;flex-direction:column;gap:14px}
+.wz-opt{display:flex;align-items:center;gap:18px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line-2);border-radius:16px;padding:22px 24px;transition:border-color .18s,box-shadow .18s,transform .18s;box-shadow:var(--shadow-1)}
+.wz-opt:hover{border-color:var(--primary-line);transform:translateY(-1px);box-shadow:var(--shadow-2)}
+.wz-opt:active{transform:none}
+.wz-opt .no{flex:0 0 46px;width:46px;height:46px;border-radius:50%;background:var(--primary-soft);display:grid;place-items:center;font:700 19px/1 var(--sans);color:var(--primary-ink)}
+.wz-opt .txt{flex:1;min-width:0}
+.wz-opt .txt b{display:block;font-size:20px;font-weight:600;line-height:1.4;margin-bottom:4px;color:var(--ink)}
+.wz-opt .txt span{display:block;font-size:15px;color:var(--muted);line-height:1.65}
+.wz-opt .go{flex:0 0 auto;font-size:22px;color:var(--primary);font-family:var(--sans)}
+.wz-opt.major .no{background:var(--primary);color:#fff}
+.wz-home-foot{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:26px;padding-top:18px;border-top:1px solid var(--line-2);font-size:14px;color:var(--muted)}
+.wz-home-foot button{background:none;border:0;color:var(--primary-ink);border-radius:999px;padding:3px 9px;margin:-3px -9px;font-size:14px;font-weight:500}
+.wz-home-foot button:hover{background:var(--primary-soft-2)}
+.wz-card{background:var(--surface);border:1px solid var(--line-2);border-radius:16px;padding:24px 26px;box-shadow:var(--shadow-1)}
+.wz-field{display:block;margin-bottom:18px}
+.wz-field>span{display:block;font-size:15px;font-weight:600;margin-bottom:7px;color:var(--ink);line-height:1.55}
+.wz-field select,.wz-field input{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:16px;transition:border-color .15s,box-shadow .15s}
+.wz-field select::placeholder,.wz-field input::placeholder{color:#70757A;opacity:1}
+.wz-field select:focus,.wz-field input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(26,115,232,.14);outline:none}
+.wz-check{display:flex;gap:11px;align-items:flex-start;padding:13px 15px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;margin-bottom:18px;cursor:pointer}
+.wz-check input{width:20px;height:20px;flex:0 0 20px;margin-top:2px;accent-color:var(--primary)}
+.wz-check b{display:block;font-size:15.5px;font-weight:600}
+.wz-check em{display:block;font-style:normal;font-size:13.5px;color:var(--muted);line-height:1.65;margin-top:3px}
+.wz-big{display:block;width:100%;background:var(--primary);color:#fff;border:0;border-radius:999px;padding:17px 22px;font-size:18px;font-weight:600;letter-spacing:.01em;transition:background .15s,box-shadow .15s;box-shadow:0 1px 2px rgba(60,64,67,.22)}
+.wz-big:hover:not(:disabled){background:var(--primary-2);box-shadow:0 2px 6px rgba(26,115,232,.32)}
+.wz-big:disabled{opacity:.6;cursor:progress}
+.wz-big .arr{font-family:var(--sans);font-weight:600;margin-left:6px}
+.wz-steps{list-style:none;margin:0 0 18px;padding:0;display:flex;flex-direction:column;gap:9px}
+.wz-steps li{display:flex;gap:11px;align-items:flex-start;font-size:15.5px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:11px 14px}
+.wz-steps .st-mark{flex:0 0 22px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:700 12.5px/1 var(--sans);background:var(--surface-3);color:var(--muted);margin-top:2px}
+.wz-steps li.ok .st-mark{background:var(--green);color:#fff}
+.wz-steps li.bad .st-mark{background:var(--red);color:#fff}
+.wz-steps b{font-weight:600;display:block;line-height:1.5}
+.wz-steps p{margin:3px 0 0;font-size:14px;color:var(--muted);word-break:break-word;line-height:1.65}
+.wz-steps li.bad p{color:var(--red-ink)}
+.wz-done{border:1px solid var(--green-line);background:var(--green-soft);border-radius:14px;padding:20px 22px;margin-top:18px}
+.wz-done.bad{border-color:var(--red-line);background:var(--red-soft)}
+.wz-done h3{margin:0 0 8px;font-size:20px;font-weight:600}
+.wz-done p{margin:0 0 10px;font-size:15.5px;color:var(--ink-2);line-height:1.8}
+.wz-done ol{margin:6px 0 12px 22px;padding:0;font-size:16px;line-height:1.95;color:var(--ink-2)}
+.wz-chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+.wz-chip{display:inline-flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font:600 15.5px/1.3 var(--mono);cursor:pointer;transition:.15s}
+.wz-chip small{font:500 12.5px/1 var(--sans);color:var(--muted)}
+.wz-chip:hover{border-color:var(--primary);background:var(--primary-soft-2)}
+.wz-tech{margin:10px 0 0;font:13px/1.7 var(--mono);color:var(--ink-2);word-break:break-word;user-select:all}
+.wz-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.wz-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:var(--primary);color:#fff;border:0;border-radius:999px;padding:11px 20px;font-size:15px;font-weight:600;transition:.15s}
+.wz-btn:hover:not(:disabled){background:var(--primary-2)}
+.wz-btn.ghost{background:var(--surface);color:var(--primary-ink);border:1px solid var(--line)}
+.wz-btn.ghost:hover:not(:disabled){border-color:var(--primary-line);background:var(--primary-soft-2)}
+.wz-btn:disabled{opacity:.55;cursor:progress}
+.wz-hr{height:0;border:0;border-top:1px solid var(--line-2);margin:20px 0}
+.wz-row{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch}
+.wz-row input{flex:1;min-width:220px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:13px 18px;font-size:16px}
+.wz-row input:hover{border-color:#BDC1C6}
+.wz-row input::placeholder{color:#70757A;opacity:1}
+.wz-row input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(26,115,232,.14);outline:none}
+.wz-row .wz-big{width:auto;flex:0 0 auto;padding:14px 26px;font-size:16.5px}
+.wz-small{font-size:14.5px;color:var(--ink-2);line-height:1.8;margin:10px 0 0}
+.wz-tiny{font-size:13.8px;color:var(--muted);line-height:1.75}
+.wz-list{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.wz-pick{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:15px 17px;font-size:16.5px;font-weight:600;transition:.15s}
+.wz-pick:hover{border-color:var(--primary-line);background:var(--bg);box-shadow:var(--shadow-1)}
+.wz-pick .pm{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wz-pick small{font:600 13px/1 var(--sans);color:var(--green-ink);background:var(--green-soft);border-radius:999px;padding:4px 9px}
+.wz-pick .arr{color:var(--primary);font-family:var(--sans);font-weight:600;font-size:14px}
+.wz-spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(26,115,232,.22);border-top-color:var(--primary);border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
+.wz-big .wz-spin{border-color:rgba(255,255,255,.4);border-top-color:#fff}
+.wz-note{background:var(--amber-soft);border:1px solid var(--amber-line);border-left:3px solid var(--amber);border-radius:10px;padding:11px 14px;font-size:14.5px;line-height:1.75;color:#7A4B00;margin:0 0 16px}
+.wz-share{margin-top:16px;padding-top:13px;border-top:1px solid var(--line-2)}
+.wz-manual{margin-top:12px;font-size:14.5px}
+.wz-manual summary{cursor:pointer;color:var(--primary-ink);font-weight:600;padding:5px 0}
+.wz-manual summary:hover{text-decoration:underline;text-underline-offset:3px}
+@media (max-width:700px){
+  .wz-h{font-size:25px}
+  .wz-opt{padding:16px;gap:12px}
+  .wz-opt .txt b{font-size:17px}
+  .wz-opt .no{flex-basis:40px;width:40px;height:40px;font-size:17px}
+  .wz-body{padding:22px 16px 60px}
+  .wz-top{padding:12px 16px}
+  .wz-card{padding:18px 16px}
+  .wz-row{flex-direction:column}
+  .wz-row .wz-big{width:100%}
+}
+
+/* ---------- v1.2 首页重排 / S1 本机找回 / 修改记录 ---------- */
+.wz-statebar{display:block;background:var(--surface);border:1px solid var(--line-2);border-left:4px solid var(--faint);border-radius:12px;padding:13px 17px;font-size:15.5px;line-height:1.8;margin:0 0 18px;color:var(--ink-2);box-shadow:var(--shadow-1)}
+.wz-statebar.ok{border-color:var(--green-line);border-left-color:var(--green);background:var(--green-soft);color:var(--green-ink)}
+.wz-statebar.warn{border-color:var(--amber-line);border-left-color:var(--amber);background:var(--amber-soft);color:#7A4B00}
+.wz-statebar.bad{border-color:var(--red-line);border-left-color:var(--red);background:var(--red-soft);color:var(--red-ink)}
+.wz-statebar b{font-weight:700}
+.wz-duo{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.wz-duo .wz-opt{padding:18px 20px;gap:14px;align-items:flex-start}
+.wz-duo .wz-opt .no{flex-basis:40px;width:40px;height:40px;font-size:17px}
+.wz-duo .wz-opt .txt b{font-size:18px}
+.wz-duo .wz-opt .txt span{font-size:14px}
+.wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
+.wz-opt.active .go{color:var(--green)}
+.wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
+.wz-fold summary{cursor:pointer;padding:13px 0;font-size:15px;font-weight:600;color:var(--ink-2);list-style:none}
+.wz-fold summary::-webkit-details-marker{display:none}
+.wz-fold summary::before{content:"▸ ";color:var(--primary)}
+.wz-fold[open] summary::before{content:"▾ "}
+.wz-fold summary:hover{color:var(--ink)}
+.wz-fold-body{padding:0 0 14px}
+.wz-pick.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
+.wz-pick.active .arr{color:var(--green)}
+.wz-pick .sub{display:block;font-size:13px;font-weight:500;color:var(--muted);margin-top:2px}
+@media (max-width:760px){ .wz-duo{grid-template-columns:1fr} }
+</style>
+</head>
+<body class="wiz-on">
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="seal">印</div>
+      <div class="brand-txt"><strong>打印急救箱</strong><span>内测版 v{{VERSION}}</span></div>
+    </div>
+    <nav class="nav" id="nav">
+      <div class="nav-group">诊断</div>
+      <button type="button" class="nav-item active" data-page="home"><span class="no">01</span><span class="lbl">总览体检</span></button>
+      <button type="button" class="nav-item" data-page="probe"><span class="no">02</span><span class="lbl">连通探测</span></button>
+      <div class="nav-group">主机端 · 把打印机共享出去的电脑</div>
+      <button type="button" class="nav-item" data-page="host"><span class="no">03</span><span class="lbl">主机端修复</span></button>
+      <div class="nav-group">客户端 · 需连接打印机的电脑</div>
+      <button type="button" class="nav-item" data-page="client"><span class="no">04</span><span class="lbl">Windows 客户端</span></button>
+      <button type="button" class="nav-item" data-page="uos"><span class="no">05</span><span class="lbl">Linux</span></button>
+      <div class="nav-group">工具箱</div>
+      <button type="button" class="nav-item" data-page="errors"><span class="no">06</span><span class="lbl">错误速查</span></button>
+      <button type="button" class="nav-item" data-page="drivers"><span class="no">07</span><span class="lbl">驱动仓库</span></button>
+      <button type="button" class="nav-item" data-page="kit"><span class="no">08</span><span class="lbl">应急包导出</span></button>
+      <button type="button" class="nav-item" data-page="logs"><span class="no">09</span><span class="lbl">运行日志</span></button>
+      <button type="button" class="nav-item" data-page="ledger"><span class="no">10</span><span class="lbl">修改记录</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="side-note">离线 · 不联网 · 不上传</div>
+      <button type="button" class="btn-exit" id="btnWizard" style="margin-bottom:8px">← 返回傻瓜向导</button>
+      <button type="button" class="btn-exit" id="btnExit">退出程序</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="kicker" id="crumbKicker">OVERVIEW</span><h1 id="crumbTitle">总览体检</h1></div>
+      <div class="chips" id="chips">
+        <span class="chip"><i class="led"></i>正在读取本机状态…</span>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+
+      <!-- 01 总览 -->
+      <section class="page active" id="page-home">
+        <div class="ov-panel">
+          <div class="ov-panel-h">
+            <span class="ov-panel-title">现在能不能打印？先看这三项</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btnOverview">重新体检 <span class="arr">→</span></button>
+          </div>
+          <div class="stat-row" id="statGrid"></div>
+        </div>
+
+        <div class="section-head"><h3>体检报告</h3><span id="overviewStamp">尚未体检</span></div>
+        <div id="overviewResult" class="report empty">正在自动体检，也可以点右上「重新体检」。</div>
+      </section>
+
+      <!-- 02 连通探测 -->
+      <section class="page" id="page-probe">
+        <div class="page-head">
+          <span class="kicker">PROBE · 看能不能连上</span>
+          <h2>连通探测</h2>
+        </div>
+        <article class="card">
+          <div class="probe-bar">
+            <label class="field"><span>填入对方电脑的 IP 或计算机名</span><input id="probeHost" placeholder="例如 192.168.1.10" autocomplete="off" spellcheck="false"></label>
+            <button type="button" class="btn btn-primary" id="btnProbe">开始探测 <span class="arr">→</span></button>
+          </div>
+        </article>
+        <div id="probeResult" class="report empty">填好上面的地址，点「开始探测」，结果会显示在这里。</div>
+      </section>
+
+      <!-- 03 主机端 -->
+      <section class="page" id="page-host">
+        <div class="page-head">
+          <span class="kicker">HOST REPAIR · 把打印机共享出去的 Windows</span>
+          <h2>主机端修复</h2>
+          <p>这台电脑挂着打印机、要共享给其他电脑用时，在这里清队列、建端口、修共享兼容、开 LPD、放防火墙。</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <header class="card-h"><span class="idx">01</span><div><h4>清空队列 + 重启打印服务</h4><p>一个卡死的任务会堵住整条队列。停止 Spooler → 清空缓存目录 → 重新启动。</p></div></header>
+            <div class="card-b">
+              <div class="mini-status" id="hostSpooler">正在读取打印服务状态…</div>
+              <button type="button" class="btn btn-danger" id="btnClearQueue">清空队列并重启服务</button>
+              <div class="result-slot" id="resClear"></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <header class="card-h"><span class="idx">02</span><div><h4>创建打印端口</h4><p>给主机或直连打印机建一个 RAW 9100 端口；跨系统共享也可建 LPR 端口。</p></div></header>
+            <div class="card-b">
+              <label class="field"><span>目标 IP（打印机自身 IP，或挂着 USB 打印机的主机 IP）</span><input id="portIp" placeholder="例如 192.168.1.200" autocomplete="off" spellcheck="false"></label>
+              <div class="field-row" style="margin-bottom:12px">
+                <div class="field" style="margin-bottom:0"><span>端口类型</span>
+                  <div class="seg" id="portKind"><button type="button" class="seg-btn active" data-kind="raw">RAW 9100</button><button type="button" class="seg-btn" data-kind="lpr">LPR 共享队列</button></div>
+                </div>
+                <label class="field" id="portQueueWrap" style="margin-bottom:0;flex:1" hidden><span>LPR 队列名（主机共享名）</span><input id="portQueue" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>
+              </div>
+              <button type="button" class="btn btn-primary" id="btnCreatePort">创建端口 <span class="arr">→</span></button>
+              <div class="result-slot" id="resPort"></div>
+              <details class="fold"><summary>本机已有的 IP 端口</summary><div id="hostPorts" class="tbl-wrap"><p class="muted small">展开后读取…</p></div></details>
+            </div>
+          </article>
+        </div>
+
+        <article class="card card-alert">
+          <header class="card-h"><span class="idx">03</span><div><h4>共享兼容性修复</h4><p>Win10/11 连不上 Win7/11 共享的三大元凶：RPC 隐私认证、SMB 签名强制、Point and Print 限制。</p></div></header>
+          <div class="alert-strip"><span>⚠</span><div><b>会降低 SMB 安全等级。</b>只在内网、客户自己的办公环境使用；涉密或公网环境不要改。默认全部不勾选，必须你逐项主动勾选才会执行，应用前自动备份注册表。</div></div>
+          <div class="card-b">
+            <div class="compat-list" id="compatList"></div>
+            <p class="compat-note" id="compatNote">总览体检里的「一键允许 / 一键放宽」就是这里的「允许来宾访问」「放宽驱动安装限制」，在哪边点一次就行；已经生效的项排在后面并置灰。</p>
+            <div class="compat-foot">
+              <button type="button" class="btn btn-danger" id="btnCompat" disabled>备份注册表并应用所选（0 项）</button>
+              <span class="hint">备份位置：%TEMP%\PrintKit\backup\&lt;时间&gt;\，回退时双击对应 .reg 即可。</span>
+            </div>
+            <div class="result-slot" id="resCompat"></div>
+          </div>
+        </article>
+
+        <div class="grid-2">
+          <article class="card">
+            <header class="card-h"><span class="idx">04</span><div><h4>跨系统服务与防火墙</h4><p>Linux（UOS / 麒麟 / Deepin / Ubuntu）走 lpd:// 需要主机启用 LPD 服务；跨机访问需要放行 445 / 515 / 631 / 9100。</p></div></header>
+            <div class="card-b">
+              <p class="fw-state" id="fwState">正在读取功能与防火墙状态…</p>
+              <div class="btn-row">
+                <button type="button" class="btn btn-ghost" id="btnLpd">启用 LPD 服务</button>
+                <button type="button" class="btn btn-ghost" id="btnFw">放行防火墙端口</button>
+                <button type="button" class="btn btn-ghost" id="btnAuto">打印服务设为自动启动</button>
+              </div>
+              <div class="result-slot" id="resSys"></div>
+            </div>
+          </article>
+
+          <article class="card">
+            <header class="card-h"><span class="idx">05</span><div><h4>本机共享一览</h4><p>这里列出本机已共享的打印机和准确的共享名，填到客户端或 Linux 里直接照抄。</p></div></header>
+            <div class="card-b">
+              <div id="shareList"><p class="muted small">正在读取本机共享…</p></div>
+              <div class="btn-row" style="margin-top:12px"><button type="button" class="btn btn-ghost btn-sm" id="btnRefreshShares">刷新共享</button></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 04 Windows 客户端 -->
+      <section class="page" id="page-client">
+        <div class="page-head">
+          <span class="kicker">WINDOWS CLIENT · 需连接打印机的 Windows</span>
+          <h2>Windows 客户端连接</h2>
+          <p>两种方式：先试方式 A（共享），445 不通或报错就直接上方式 B（IP 直连）。时间紧的话，直接看方式 B。</p>
+        </div>
+
+        <div class="method-grid">
+          <article class="card method">
+            <div class="method-band"><span class="badge">方式 A</span><h4>SMB 共享连接</h4><span class="method-tag">依赖 445 · 适合 Win 连 Win</span></div>
+            <p class="method-desc">主机已经共享出打印机，客户端也是 Windows。最省事，但受 SMB 安全策略影响最大。</p>
+            <label class="field"><span>主机 IP / 计算机名</span><input id="aHost" placeholder="例如 192.168.1.10" autocomplete="off" spellcheck="false"></label>
+            <label class="field"><span>共享名（不要带空格，也不要带 \\ 前缀）</span><input id="aShare" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>
+            <details class="fold fold-cred">
+              <summary>连不上？写入 Windows 凭据（可选）</summary>
+              <div class="field-row" style="margin-top:10px">
+                <label class="field grow"><span>主机账号</span><input id="aUser" placeholder="例如 Administrator" autocomplete="off" spellcheck="false"></label>
+                <label class="field grow"><span>密码</span><input id="aPass" type="password" placeholder="主机开机密码" autocomplete="new-password"></label>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnCred">写入凭据</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnCredDel">清除该主机凭据</button>
+              </div>
+            </details>
+            <div class="btn-row" style="margin-top:14px">
+              <button type="button" class="btn btn-ghost" id="btnTest445">测试 445</button>
+              <button type="button" class="btn btn-primary" id="btnAddShare">添加共享打印机 <span class="arr">→</span></button>
+            </div>
+            <div class="result-slot" id="resShare"></div>
+          </article>
+
+          <article class="card method method-b">
+            <div class="method-band"><span class="badge badge-ink">方式 B</span><h4>IP 直连 9100 / LPR</h4><span class="method-tag tag-blue">绕开共享 · 强烈推荐</span></div>
+            <p class="method-desc">不经过 SMB，直接给打印机或主机建端口并添加。跨系统、老 HP 打不出、SMB 报错时的终极大招。</p>
+            <div class="field-row">
+              <label class="field grow"><span>打印机 / 主机 IP</span><input id="bIp" placeholder="例如 192.168.1.200" autocomplete="off" spellcheck="false"></label>
+              <label class="field w-port"><span>端口号</span><input id="bPort" value="9100" inputmode="numeric" autocomplete="off"></label>
+            </div>
+            <div class="field-row" style="margin-bottom:12px">
+              <div class="field" style="margin-bottom:0"><span>连接方式</span>
+                <div class="seg" id="bKind"><button type="button" class="seg-btn active" data-kind="raw">RAW（9100）</button><button type="button" class="seg-btn" data-kind="lpr">LPR（共享队列）</button></div>
+              </div>
+              <label class="field" id="bQueueWrap" style="margin-bottom:0;flex:1" hidden><span>LPR 队列名（主机共享名）</span><input id="bQueue" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <label class="field"><span>打印机名称（显示在系统里，留空自动命名 IP_地址）</span><input id="bName" placeholder="例如 前台 HP1020" autocomplete="off"></label>
+            <label class="field"><span>驱动 <em id="driverCount"></em></span><input id="bDriver" list="driverOptions" placeholder="选择或输入本机已安装的驱动" autocomplete="off" spellcheck="false"><datalist id="driverOptions"></datalist></label>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" id="btnAddIp">创建端口并添加打印机 <span class="arr">→</span></button>
+            </div>
+            <p class="hint">老 HP（1020/1027）驱动选 HP Universal Printing PCL 5 / PCL 6；列表里没有，去「驱动仓库」装驱动包。</p>
+            <div class="result-slot" id="resIp"></div>
+          </article>
+        </div>
+
+        <p class="hint" style="margin-top:16px">添加时如果弹出报错，记下错误代码，到左侧「错误速查」输入代码或现象，照着点就行。</p>
+      </section>
+
+      <!-- 06 错误速查 -->
+      <section class="page" id="page-errors">
+        <div class="page-head">
+          <span class="kicker">ERROR BOOK · 离线错误速查</span>
+          <h2>错误速查</h2>
+          <p>以后遇到报错，先来这里查：输入错误代码或看到的提示，不用再上网到处翻。</p>
+        </div>
+        <div class="err-tools">
+          <div class="err-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5L21 21"></path></svg>
+            <input id="errSearch" placeholder="输入错误代码或提示，例如 0x0000011b、拒绝访问、打不出纸" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="err-cats" id="errCats"></div>
+        </div>
+        <div class="err-count" id="errCount"></div>
+        <div class="codebook" id="errorBook"></div>
+      </section>
+
+      <!-- 05 Linux -->
+      <section class="page" id="page-uos">
+        <div class="page-head">
+          <span class="kicker">LINUX · 桌面系统客户端</span>
+          <h2>Linux 连接卡</h2>
+          <p>适用于统信 UOS、麒麟、Deepin、Ubuntu、Debian 等 Linux 桌面。填主机 IP 和共享名，生成一张可以照着操作、也能另存打印的连接卡。</p>
+        </div>
+        <div class="uos-grid">
+          <article class="card uos-form">
+            <header class="card-h no-idx"><div><h4>填写主机信息</h4><p>共享名在主机「本机共享一览」里抄，不要带空格。</p></div></header>
+            <label class="field"><span>Windows 主机 IP</span><input id="uIp" placeholder="例如 192.168.1.10" autocomplete="off" spellcheck="false"></label>
+            <label class="field"><span>共享名</span><input id="uShare" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>
+            <label class="field"><span>打印机型号（可选，写进卡片备注）</span><input id="uModel" placeholder="例如 HP LaserJet 1020 / 奔图 P3300DN" autocomplete="off"></label>
+            <button type="button" class="btn btn-primary" id="btnBuildUos">生成连接卡 <span class="arr">→</span></button>
+            <details class="fold" open>
+              <summary>主机端必须先做好的三件事</summary>
+              <ol class="uos-pit" style="margin-top:10px">
+                <li>导入 <b>开启LPD和共享.reg</b>（主机端修复 → 兼容性修复，或导出应急包）</li>
+                <li><b>启用 LPD 服务</b>（主机端修复 → 启用 LPD 服务，约 30-60 秒）</li>
+                <li>防火墙放行 <b>515 / 631 / 9100</b>（主机端修复 → 放行防火墙端口）</li>
+              </ol>
+              <button type="button" class="btn btn-ghost btn-sm" style="margin-top:10px" data-goto="host">打开主机端修复 <span class="arr">→</span></button>
+            </details>
+          </article>
+          <div id="uosCard" class="uos-card empty">← 在左边填好主机 IP 和共享名，点「生成连接卡」</div>
+        </div>
+      </section>
+
+      <!-- 07 驱动仓库 -->
+      <section class="page" id="page-drivers">
+        <div class="page-head">
+          <span class="kicker">DRIVER VAULT · 离线驱动仓库</span>
+          <h2>驱动仓库</h2>
+          <p>把官网下载的驱动包装进「驱动包文件夹」，点「重新扫描」，这里会列出每个驱动包适配哪些打印机型号。<br>没有驱动包时，可以让 Windows 更新去找。</p>
+        </div>
+
+        <div class="vault-grid">
+          <article class="card">
+            <header class="card-h"><span class="idx">01</span><div><h4>本机已经装好的打印驱动</h4><p>这些驱动可以直接在「Windows 客户端 → 方式 B」和向导里选；每条驱动下面写着正在使用该驱动的打印机。</p></div></header>
+            <div class="card-b">
+              <div id="vaultInstalled" class="vault-list"><p class="muted small">正在读取已安装的驱动…</p></div>
+            </div>
+          </article>
+          <article class="card">
+            <header class="card-h"><span class="idx">02</span><div><h4>找不到驱动？让 Windows 更新去找</h4><p>电脑能上网时点一下，程序会把本机认到的打印机型号交给 Windows 更新，自动搜索并安装匹配的驱动。</p></div></header>
+            <div class="card-b vault-up">
+              <button type="button" class="btn btn-primary" id="btnVaultUpdate">让 Windows 更新自动找驱动 <span class="arr">→</span></button>
+              <div class="result-slot" id="resVaultUpdate"></div>
+              <p class="hint">需要联网，通常 1–3 分钟。单位电脑禁用了 Windows 更新时会失败，那就用下面官网下载的驱动包。</p>
+            </div>
+          </article>
+        </div>
+
+        <article class="card">
+          <header class="card-h"><span class="idx">03</span><div><h4>仓库里的驱动包</h4><p>把官方驱动包放进驱动包文件夹后点「重新扫描」。.inf 可一键安装，.zip 可一键解压，.exe 双击厂商安装包，.deb 拷到 Linux 安装。</p></div></header>
+          <div class="card-b">
+            <div class="pathbar"><span class="path-label">驱动包文件夹</span><code id="driversDir">…</code>
+              <div class="btn-row">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnDriversOpen">打开文件夹</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnDriversScan">重新扫描</button>
+              </div>
+            </div>
+            <div class="result-slot" id="resDrivers" style="margin-bottom:12px"></div>
+            <div id="driversTable"><p class="muted small">正在扫描驱动仓库…</p></div>
+            <details class="fold" style="margin-top:18px">
+              <summary>去哪下载驱动？下载时怎么选？</summary>
+              <div class="tbl-wrap" style="margin-top:10px">
+                <table class="tbl">
+                  <thead><tr><th>品牌</th><th>去哪下载</th><th>搜什么 / 选哪个</th></tr></thead>
+                  <tbody>
+                    <tr><td><b>惠普 HP</b></td><td>官网 support.hp.com → 驱动</td><td>搜机身铭牌上的型号（如 LaserJet 1020）；老激光机直接选「HP Universal Printing PCL 6 / PCL 5」通用驱动</td></tr>
+                    <tr><td><b>奔图 Pantum</b></td><td>官网 pantum.cn → 服务与支持 → 下载中心</td><td>搜型号（如 P3300DN）；要连统信 UOS / 麒麟，就在同一页面下 Linux 版 .deb</td></tr>
+                    <tr><td><b>兄弟 Brother</b></td><td>官网 brother.cn → 下载</td><td>搜型号；国产 Linux 系统在「Linux / 国产系统」分类里下 .deb 或 PPD</td></tr>
+                    <tr><td><b>佳能 / 爱普生 / 联想等</b></td><td>各自官网 → 服务支持 → 驱动下载</td><td>型号在机身背面或底部铭牌；Windows 版一般下「完整驱动包」</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="hint">下载后的驱动包放进上面的「驱动包文件夹」即可；按品牌建 HP / Pantum / Brother / Linux 子文件夹更好找。</p>
+            </details>
+          </div>
+        </article>
+      </section>
+
+      <!-- 07 应急包 -->
+      <section class="page" id="page-kit">
+        <div class="page-head">
+          <span class="kicker">USB KIT · 拷进 U 盘就能开干</span>
+          <h2>应急包导出</h2>
+          <p>把 4 个批处理、注册表修复、LPD 启用脚本和 Linux 操作卡一次性写成一个 PRINT-KIT 文件夹，全部 GBK/ANSI 编码，拷到 U 盘或放云盘同步都行。</p>
+        </div>
+        <div class="kit-grid">
+          <article class="card">
+            <header class="card-h"><span class="idx">01</span><div><h4>导出设置</h4><p>默认放在本程序旁边的 PRINT-KIT 文件夹；程序在 U 盘里就直接写到 U 盘。</p></div></header>
+            <label class="field"><span>导出目录</span><input id="kitPath" placeholder="留空使用默认目录" autocomplete="off" spellcheck="false"></label>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" id="btnExportKit">导出应急包 <span class="arr">→</span></button>
+              <button type="button" class="btn btn-ghost" id="btnKitDefault">恢复默认路径</button>
+            </div>
+            <div class="result-slot" id="resKit"></div>
+          </article>
+          <article class="card">
+            <header class="card-h"><span class="idx">02</span><div><h4>包里是什么</h4><p>00_先看我.txt 就是决策树，打印出来贴显示器也行。</p></div></header>
+<pre class="tree"><span class="t-dir">PRINT-KIT/</span>
+├── <span class="t-file">00_先看我.txt</span>              <span class="t-cmt"># 3 步决策树 + 三条铁律</span>
+├── <span class="t-dir">01_主机端修复/</span>
+│   ├── <span class="t-file">一键清队列+重启服务.bat</span>
+│   ├── <span class="t-file">固定端口9100.bat</span>
+│   ├── <span class="t-file">启用LPD服务.bat</span>
+│   └── <span class="t-file">开启LPD和共享.reg</span>
+├── <span class="t-dir">02_Win客户端/</span>
+│   ├── <span class="t-file">加共享打印机.bat</span>       <span class="t-cmt"># 输 IP + 共享名</span>
+│   └── <span class="t-file">加9100端口打印机.bat</span>   <span class="t-cmt"># 绕开 SMB</span>
+├── <span class="t-dir">03_Linux客户端/</span>
+│   └── <span class="t-file">打印管理器操作卡.txt</span>
+├── <span class="t-dir">04_离线驱动/</span>              <span class="t-cmt"># 放官网驱动包</span>
+└── <span class="t-dir">05_工具/</span>                  <span class="t-cmt"># 放绿色小工具</span></pre>
+            <p class="hint">所有 .bat 都要右键「以管理员身份运行」；共享名不要带空格。</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- 08 日志 -->
+      <section class="page" id="page-logs">
+        <div class="page-head">
+          <span class="kicker">SESSION LOG · 本次会话</span>
+          <h2>运行日志</h2>
+          <p>本次打开的每个动作都记在这里，同时写入日志文件。修完机器把文件发给同事，就是一份现成的现场记录。</p>
+        </div>
+        <article class="card">
+          <div class="pathbar"><code id="logPath">…</code>
+            <div class="btn-row">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnLogsRefresh">刷新</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnLogsCopy">复制路径</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnLogsOpen">打开日志目录</button>
+            </div>
+          </div>
+          <div class="log-console" id="logConsole"></div>
+        </article>
+      </section>
+
+      <!-- 09 修改记录（v1.2） -->
+      <section class="page" id="page-ledger">
+        <div class="page-head">
+          <span class="kicker">SYSTEM CHANGES · 可查可还原</span>
+          <h2>本程序对系统做过的修改</h2>
+          <p>本工具在 Windows 里做过的每一处改动（共享、防火墙、兼容设置、添加的打印机、端口、驱动）都记在这里。删掉程序文件夹不会撤销这些修改，也不会影响正常打印；要撤销时在这里还原。</p>
+        </div>
+        <article class="card">
+          <div class="pathbar"><code id="ledgerPath">…</code>
+            <div class="btn-row">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnLedgerRefresh">刷新</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btnRestoreSafe">一键还原安全相关（防火墙 + 兼容设置）</button>
+            </div>
+          </div>
+          <div id="ledgerList"><p class="muted small">正在读取…</p></div>
+          <div class="result-slot" id="resLedger"></div>
+          <p class="hint">「一键还原安全相关」只撤销本工具添加的防火墙规则与共享兼容注册表（按备份还原并重启打印服务），不动已添加/已共享的打印机；逐项可单独还原。驱动包与 LPD 属于 Windows 自身，需在系统里处理。</p>
+        </article>
+      </section>
+
+
+    </div>
+  </main>
+</div>
+
+
+<!-- ================= 傻瓜向导（默认入口） ================= -->
+<div id="wiz" class="wiz">
+  <header class="wz-top">
+    <div class="wz-brand">
+      <div class="seal">印</div>
+      <div><strong>打印急救箱</strong><span>内测版 v{{VERSION}}</span></div>
+    </div>
+    <div class="wz-top-r">
+      <button type="button" class="wz-link" id="wzPro">专业模式</button>
+      <button type="button" class="wz-link" id="wzQuit">退出程序</button>
+    </div>
+  </header>
+  <main class="wz-body">
+
+    <!-- 首页：按真实痛点重排（v1.2） -->
+    <section class="wz-page active" id="wz-home">
+      <h1 class="wz-h" style="margin-bottom:16px">这台电脑的打印机怎么了？</h1>
+      <div id="wzHomeState" class="wz-statebar">正在自动检查这台电脑的打印机…</div>
+      <div class="wz-cards">
+        <button type="button" class="wz-opt major" id="wzHomePrimary">
+          <span class="no">1</span>
+          <span class="txt"><b id="wzHomePrimaryTitle">我插着打印机，但打印时找不到它</b><span id="wzHomePrimaryHint">点这里，程序帮你检查电源、线、驱动，能修的直接修好</span></span>
+          <span class="go">→</span>
+        </button>
+        <div class="wz-duo">
+          <button type="button" class="wz-opt" id="wzHomeHost" data-wz-go="host">
+            <span class="no">2</span>
+            <span class="txt"><b>把这台电脑的打印机共享给其他电脑</b><span id="wzHomeHostHint">让同事的电脑也能用这台打印机（自动开共享、兼容、防火墙）</span></span>
+            <span class="go">→</span>
+          </button>
+          <button type="button" class="wz-opt" id="wzHomeClient" data-wz-go="client">
+            <span class="no">3</span>
+            <span class="txt"><b>连其他电脑的打印机</b><span id="wzHomeClientHint">自动找局域网里的打印机，点一下就连上</span></span>
+            <span class="go">→</span>
+          </button>
+        </div>
+      </div>
+      <details class="wz-fold" id="wzFoldFix">
+        <summary>打印机卡住了、打不出纸 / 队列里有任务卡着</summary>
+        <div class="wz-fold-body">
+          <p class="wz-small" style="margin-top:0">这一步要顺手看看打印机：是不是卡纸、缺纸、没开电源。点按钮会清空卡住的队列并重启打印服务。</p>
+          <button type="button" class="wz-btn ghost" id="wzHomeFixBtn">打开「清空队列 + 重启打印服务」</button>
+        </div>
+      </details>
+      <div class="wz-home-foot">
+        <span>Linux 电脑（UOS / 麒麟 / Deepin / Ubuntu）要连 Windows 共享？<button type="button" id="wzUos">打开 Linux 连接卡 →</button></span>
+        <span><button type="button" id="wzErrLink">错误速查</button> · <button type="button" id="wzLedgerLink">本程序对系统做过的修改</button> · <button type="button" id="wzPro2">专业模式</button></span>
+      </div>
+    </section>
+
+    <!-- 主机 -->
+    <section class="wz-page" id="wz-host">
+      <button type="button" class="wz-back" data-wz-go="home">← 返回重选</button>
+      <h2 class="wz-h">把这台电脑的打印机共享出去</h2>
+      <p class="wz-sub">点一下打印机，再点底部按钮，约 1 分钟。</p>
+      <div id="wzHostWarn"></div>
+      <div class="wz-card">
+        <div class="wz-field" style="margin-bottom:8px"><span>要共享哪一台打印机？（点一下）</span></div>
+        <div id="wzHostPrinters" class="wz-list"><p class="wz-small">正在读取本机打印机…</p></div>
+        <div class="wz-share" id="wzHostShareBox">
+          <label class="wz-field" id="wzHostShareField" style="margin:0 0 2px"><span>共享名（只用英文字母、数字、短横线；对方连接时填这个）</span>
+            <input id="wzHostShare" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <label class="wz-check" style="margin-top:16px"><input type="checkbox" id="wzHostCompat" checked>
+          <span><b>同时兼容老版本 Windows（Win7 / 旧电脑）</b><em>会放宽本机共享安全设置（仅内网办公环境用）；改前自动备份注册表，可还原。</em></span>
+        </label>
+        <ul class="wz-steps" id="wzHostSteps" hidden></ul>
+        <button type="button" class="wz-big" id="wzHostGo">一键配置好 <span class="arr">→</span></button>
+        <div id="wzHostResult"></div>
+      </div>
+    </section>
+
+    <!-- 本机打印机找回（S1 · 第一情况） -->
+    <section class="wz-page" id="wz-local">
+      <button type="button" class="wz-back" data-wz-go="home">← 返回重选</button>
+      <h2 class="wz-h" id="wzLocalHead">把插好线的打印机找回来</h2>
+      <div class="wz-card">
+        <div id="wzLocalState" class="wz-tiny"><span class="wz-spin"></span>正在检查这台电脑…</div>
+        <ul class="wz-steps" id="wzLocalSteps" hidden></ul>
+        <div id="wzLocalResult"></div>
+        <div class="wz-actions" id="wzLocalActions" hidden style="margin-top:12px">
+          <button type="button" class="wz-btn ghost" id="wzLocalGo">再检查一次 →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 客户端（内容由脚本渲染） -->
+    <section class="wz-page" id="wz-client">
+      <button type="button" class="wz-back" data-wz-go="home">← 返回重选</button>
+      <div id="wzClientMain"></div>
+    </section>
+
+    <!-- 修复 -->
+    <section class="wz-page" id="wz-fix">
+      <button type="button" class="wz-back" data-wz-go="home">← 返回重选</button>
+      <h2 class="wz-h">打印机卡住了？先清一遍。</h2>
+      <p class="wz-sub">文件卡在队列里，后面的打印都会出不来。点一下，程序会清掉卡住的任务并把打印服务重新启动。</p>
+      <div id="wzFixWarn"></div>
+      <div class="wz-card">
+        <div id="wzFixState" class="wz-tiny">正在读取本机状态…</div>
+        <hr class="wz-hr">
+        <button type="button" class="wz-big" id="wzFixGo">一键修复：清空队列 + 重启打印服务 <span class="arr">→</span></button>
+        <div id="wzFixResult"></div>
+      </div>
+      <div class="wz-card" id="wzFixTestCard" hidden style="margin-top:16px">
+        <h3 style="margin:0 0 6px;font-size:16px;font-weight:800">打印一张测试页</h3>
+        <div id="wzFixPrinters" class="wz-list"></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div id="toasts"></div>
+<div class="modal-mask" id="modalMask" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <span class="modal-k">CONFIRM · 二次确认</span>
+    <h3 id="modalTitle">确认操作</h3>
+    <p id="modalText"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="modalCancel">取消</button>
+      <button type="button" class="btn btn-danger" id="modalOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<script>
+window.__PK__ = { token: "{{TOKEN}}", version: "{{VERSION}}", app: "{{APP}}", port: "{{PORT}}" };
+</script>
+<script>
+(function(){
+'use strict';
+var PK = window.__PK__ || {token:'', version:'', app:''};
+function $(s, r){ return (r||document).querySelector(s); }
+function $$(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pad(n){ return (n<10?'0':'') + n; }
+function nowHM(){ var d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+function fmtSize(n){ n = Number(n)||0; if(n < 1024) return n + ' B'; if(n < 1048576) return (n/1024).toFixed(1) + ' KB'; return (n/1048576).toFixed(1) + ' MB'; }
+
+/* ------------------------------------------------------------------ 基础状态 */
+var S = { active:'home', status:null, overview:null, drivers:null, shares:null, driverDir:null, logs:[], uosText:'', uosInfo:null, exited:false, driversLoaded:false, vaultPrinters:[], compatChecked:[] };
+var LOGGED = {overview:1, probe:1, clear_queue:1, create_port:1, add_ip_printer:1, add_share_printer:1, set_credential:1, host_compat:1, enable_lpd:1, firewall:1, spooler_auto:1, export_kit:1, install_inf:1, save_text:1, open_dir:0, drivers:0, ports:0, shares:0, driver_dir:0, status:0, logs:0, log_client:0, ping:0, bye:0, exit:1, printers:0, share_printer:1, discover:0, remote_shares:0, test_page:1, host_prepare:1};
+
+function toast(msg, kind){
+  var box = $('#toasts');
+  if(!box) return;
+  /* 单条 Snackbar：新提示替换旧提示，连点按钮也不会堆满屏幕 */
+  var now = Date.now();
+  if(box.dataset.last === msg && now - Number(box.dataset.lastAt || 0) < 1200) return;
+  box.dataset.last = msg; box.dataset.lastAt = String(now);
+  box.innerHTML = '';
+  var el = document.createElement('div');
+  el.className = 'toast ' + (kind || '');
+  el.textContent = msg;
+  box.appendChild(el);
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(function(){ if(el.parentNode === box) box.removeChild(el); }, 3200);
+}
+
+function api(name, body){
+  return fetch('/api/' + name, {
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-PK-Token':PK.token},
+    body: JSON.stringify(body || {})
+  }).then(function(res){
+    return res.json().catch(function(){ return {ok:false, message:'本地服务返回异常（HTTP ' + res.status + '）'}; }).then(function(data){
+      if(res.status === 403){ toast(data.message || '会话已失效，请重新打开程序', 'err'); }
+      if(LOGGED[name]) setTimeout(loadLogs, 160);
+      return data;
+    });
+  }).catch(function(err){
+    toast('与本地服务的连接中断：' + err.message, 'err');
+    return {ok:false, message:'本地服务连接中断', error:String(err && err.message || err)};
+  });
+}
+
+function setBusy(btn, on, label){
+  if(!btn) return;
+  if(on){
+    if(!btn.dataset.html) btn.dataset.html = btn.innerHTML;
+    btn.disabled = true; btn.classList.add('is-busy');
+    btn.innerHTML = '<span class="spinner"></span>' + esc(label || '处理中…');
+  } else {
+    if(btn.dataset.html){ btn.innerHTML = btn.dataset.html; delete btn.dataset.html; }
+    btn.disabled = false; btn.classList.remove('is-busy');
+  }
+}
+function act(btn, label, fn){
+  if(btn && btn.disabled) return Promise.resolve();
+  setBusy(btn, true, label);
+  return Promise.resolve().then(fn).catch(function(err){
+    toast('操作异常：' + (err && err.message || err), 'err');
+  }).then(function(){ setBusy(btn, false); });
+}
+
+/* 二次确认 */
+var modalResolve = null;
+function confirmBox(opt){
+  return new Promise(function(resolve){
+    modalResolve = resolve;
+    $('#modalTitle').textContent = opt.title || '确认操作';
+    $('#modalText').innerHTML = opt.html || esc(opt.text || '');
+    var ok = $('#modalOk');
+    ok.textContent = opt.okText || '确认';
+    ok.className = 'btn ' + (opt.danger === false ? 'btn-primary' : 'btn-danger');
+    $('#modalMask').hidden = false;
+    setTimeout(function(){ ok.focus(); }, 40);
+  });
+}
+function closeModal(val){
+  var mask = $('#modalMask');
+  if(mask.hidden) return;
+  mask.hidden = true;
+  if(modalResolve){ var r = modalResolve; modalResolve = null; r(val); }
+}
+$('#modalOk').addEventListener('click', function(){ closeModal(true); });
+$('#modalCancel').addEventListener('click', function(){ closeModal(false); });
+$('#modalMask').addEventListener('mousedown', function(e){ if(e.target === this) closeModal(false); });
+document.addEventListener('keydown', function(e){ if(e.key === 'Escape' && !$('#modalMask').hidden) closeModal(false); });
+
+/* 复制 */
+function copyText(text){
+  if(navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(text).then(function(){ toast('已复制到剪贴板', 'ok'); }, fallbackCopy);
+  } else { fallbackCopy(); }
+  function fallbackCopy(){
+    try{
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      toast('已复制到剪贴板', 'ok');
+    }catch(e){ toast('复制失败，请手动选中复制', 'err'); }
+  }
+}
+
+/* 打开目录：同一文件夹已经打开过就切回前台，不重复新开；按钮在请求期间锁定，防止连点 */
+function openDir(btn, payload){
+  return act(btn, '正在打开…', function(){
+    return api('open_dir', payload).then(function(r){
+      if(r.ok) toast(r.message || '已打开文件夹', 'ok');
+      else toast(r.message || '打开失败', 'err');
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 结果渲染 */
+function adviceHTML(a){
+  var lv = a.level || 'info';
+  var h = '<div class="advice advice-' + esc(lv) + '"><div class="advice-main"><strong>' + esc(a.title || '') + '</strong>' + (a.text ? '<p>' + esc(a.text) + '</p>' : '') + '</div>';
+  if(a.action === 'compat' && a.compatIds && a.compatIds.length){
+    h += '<button type="button" class="btn btn-sm btn-ghost" data-compat-quick="' + esc(a.compatIds.join(',')) + '">' + esc(a.label || '一键处理') + ' <span class="arr">→</span></button>';
+  } else if(a.goto){
+    h += '<button type="button" class="btn btn-sm btn-ghost" data-goto="' + esc(a.goto) + '">' + esc(a.label || '去处理') + ' <span class="arr">→</span></button>';
+  }
+  h += '</div>';
+  if(a.steps && a.steps.length){
+    h += '<ol class="advice-steps">' + a.steps.map(function(s){
+      return '<li>' + esc(s.text) + (s.goto ? ' <button type="button" class="linkbtn" data-goto="' + esc(s.goto) + '">' + esc(s.label || '去处理') + ' →</button>' : '') + '</li>';
+    }).join('') + '</ol>';
+  }
+  return h;
+}
+function resultHTML(res){
+  var ok = !!res.ok;
+  var h = '<div class="result ' + (ok ? 'result-ok' : 'result-bad') + '">';
+  h += '<div class="result-head"><span class="res-mark">' + (ok ? '✓' : '!') + '</span><div style="min-width:0"><strong>' + esc(res.message || (ok ? '操作完成' : '操作失败')) + '</strong>';
+  if(!ok && res.error) h += '<p class="res-err">' + esc(res.error) + '</p>';
+  h += '</div></div>';
+  if(res.lines && res.lines.length) h += '<ul class="res-lines">' + res.lines.map(function(l){ return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
+  if(res.advice && res.advice.length) h += '<div class="res-advice">' + res.advice.map(adviceHTML).join('') + '</div>';
+  h += '</div>';
+  return h;
+}
+function blank(slot, msg){ slot.innerHTML = '<div class="empty-state">' + msg + '</div>'; }
+
+/* ------------------------------------------------------------------ 状态与顶栏 */
+function shortOS(os){
+  var s = String(os || 'Windows').replace(/^Microsoft\s+/, '');
+  return s.replace(/^Windows\s+/, 'Win ');
+}
+function isIP(s){ return /^(\d{1,3}\.){3}\d{1,3}$/.test(s) && s.split('.').every(function(x){ return Number(x) <= 255; }); }
+
+function renderChips(){
+  var st = S.status; if(!st) return;
+  var sp = st.spooler || {};
+  var spOk = sp.status === 'Running';
+  var queue = st.queue || 0;
+  var html = '';
+  /* 先显示决定打印成败的因素，系统版本放最后 */
+  html += '<button type="button" class="chip ' + (spOk ? 'ok' : 'bad') + '" data-act="status" title="Print Spooler：' + esc(sp.status || '') + ' / 启动类型 ' + esc(sp.startType || '') + '，点击刷新"><i class="led"></i>打印服务' + (spOk ? '运行中' : (sp.status === 'Missing' ? '缺失' : '已停止')) + '</button>';
+  html += '<button type="button" class="chip ' + (queue > 0 ? 'warn' : '') + '" data-act="status" title="点击刷新本机状态"><i class="led"></i>队列 ' + (queue > 0 ? queue + ' 个任务' : '空') + '</button>';
+  html += '<button type="button" class="chip ' + (st.admin ? 'ok' : 'bad') + '" data-act="status" title="点击刷新本机状态"><i class="led"></i>' + (st.admin ? '管理员权限' : '未提权 · 请以管理员运行') + '</button>';
+  html += '<button type="button" class="chip" data-act="status" title="' + esc(st.os + ' · Build ' + st.build + ' · ' + (st.arch || '')) + '"><i class="led led-ink"></i>' + esc(shortOS(st.os)) + ' · ' + esc(st.build || '') + '</button>';
+  $('#chips').innerHTML = html;
+}
+
+function renderStats(){
+  var st = S.status; if(!st) return;
+  var sp = st.spooler || {};
+  var spOk = sp.status === 'Running';
+  var queue = st.queue || 0;
+  var realN = (typeof st.realPrinterCount === 'number') ? st.realPrinterCount : st.printerCount;
+  var virtN = Number(st.virtualPrinterCount || 0);
+  var prSub = realN > 0 ? (virtN > 0 ? '另有 ' + virtN + ' 台虚拟打印机，不能出纸' : '都可以正常出纸')
+    : (virtN > 0 ? '只找到虚拟打印机，不能出纸' : '还没找到能出纸的打印机');
+  /* 只放决定「现在能不能打印」的三项；系统版本/权限/地址放到体检报告最后的「系统信息」 */
+  var tiles = [
+    {k:'打印服务', v: spOk ? '运行中' : (sp.status === 'Missing' ? '缺失' : '已停止'), s:'启动类型：' + (sp.startType || '未知'), tone: spOk ? 'ok' : 'bad'},
+    {k:'打印队列', v: queue ? String(queue) + '<small>个任务</small>' : '空', s: queue ? '有任务卡着，后面的都出不来' : '没有积压任务', tone: queue ? 'warn' : 'ok'},
+    {k:'能出纸的打印机', v: String(realN) + '<small>台</small>', s: prSub, tone: realN > 0 ? 'ok' : 'bad'}
+  ];
+  $('#statGrid').innerHTML = tiles.map(function(t){
+    return '<div class="stat-tile ' + (t.tone ? 'tone-' + t.tone : '') + '"><div class="k">' + esc(t.k) + '</div><div class="v">' + t.v + '</div><div class="s">' + esc(t.s) + '</div></div>';
+  }).join('');
+  renderSpoolerMini();
+  renderFwState();
+}
+
+function renderSpoolerMini(){
+  var el = $('#hostSpooler'); var st = S.status;
+  if(!el || !st) return;
+  var sp = st.spooler || {};
+  var ok = sp.status === 'Running';
+  el.innerHTML = '<span><i class="led ' + (ok ? 'ok' : 'bad') + '" style="display:inline-block;margin-right:6px"></i>Print Spooler：<b>' + esc(sp.status === 'Running' ? '运行中' : (sp.status === 'Missing' ? '缺失' : '已停止')) + '</b></span>' +
+    '<span>启动类型：<b>' + esc(sp.startType || '未知') + '</b></span>' +
+    '<span>待处理任务：<b>' + (st.queue || 0) + '</b></span>';
+}
+
+function renderFwState(){
+  var el = $('#fwState'); var st = S.status;
+  if(!el || !st) return;
+  var ov = S.overview && S.overview.ok ? S.overview.data : null;
+  var html = '';
+  if(ov){
+    var lpd = (ov.lpd || {}).state;
+    var lpdTxt = lpd === 'Enabled' ? '已启用' : (lpd === 'Disabled' ? '未启用' : '未知');
+    html += '<span>LPD 服务：<b>' + lpdTxt + '</b></span>';
+    var fw = ov.firewall || [];
+    html += '<span>防火墙：<b>' + (fw.length ? fw.map(function(f){ return (f.name === 'Domain' ? '域' : f.name === 'Private' ? '专用' : f.name === 'Public' ? '公用' : f.name) + (f.enabled ? '开' : '关'); }).join(' / ') : '未知') + '</b></span>';
+    html += '<span>PrintKit 规则：<b>' + ((ov.rules || []).length) + ' 条</b></span>';
+    var listen = ov.listen || [];
+    html += '<span>本机监听：<b>' + (listen.length ? listen.join(' / ') : '无') + '</b></span>';
+  } else {
+    html = '<span class="muted">点一次「一键全面体检」后可看到 LPD、防火墙与监听端口的详细状态。</span>';
+  }
+  el.innerHTML = html;
+}
+
+function loadStatus(showToast){
+  return api('status').then(function(r){
+    if(!r.ok){ toast(r.message || '读取状态失败', 'err'); return; }
+    S.status = r.data;
+    renderChips(); renderStats();
+    if($('#kitPath') && !$('#kitPath').value) $('#kitPath').value = (r.data.dirs || {}).kit || '';
+    if(showToast) toast('状态已刷新', 'ok');
+  });
+}
+
+/* ------------------------------------------------------------------ 总览体检 */
+var COMPAT_META = [
+  {key:'rpc', label:'RPC 隐私认证', hint:'0 = 关闭', good:0, goodText:'已修复', badText:'开启'},
+  {key:'guest', label:'来宾访问', hint:'1 = 允许', good:1, goodText:'已允许', badText:'未允许'},
+  {key:'smbsrv', label:'SMB 服务端签名', hint:'0 = 不强制', good:0, goodText:'不强制', badText:'强制'},
+  {key:'smbcli', label:'SMB 客户端签名', hint:'0 = 不强制', good:0, goodText:'不强制', badText:'强制'},
+  {key:'pnp', label:'驱动安装限制', hint:'0 = 放宽', good:0, goodText:'已放宽', badText:'受限'}
+];
+var PORT_LABEL = {'445':'SMB 445', '139':'NetBIOS 139', '515':'LPD 515', '631':'IPP 631', '9100':'RAW 9100'};
+
+function statusPill(text, cls){ return '<span class="pill pill-' + cls + '">' + esc(text) + '</span>'; }
+
+function renderOverview(res){
+  var slot = $('#overviewResult');
+  slot.classList.remove('empty');
+  if(!res.ok){ slot.innerHTML = resultHTML(res); return; }
+  var d = res.data || {}; var adv = res.advice || [];
+  var hasErr = adv.some(function(a){ return a.level === 'err'; });
+  var hasWarn = adv.some(function(a){ return a.level === 'warn'; });
+  var worst = hasErr ? 'err' : (hasWarn ? 'warn' : 'ok');
+  var headline = worst === 'ok' ? '环境正常' : (worst === 'err' ? '发现阻塞性问题，先处理标红项' : '基本可用，有 ' + adv.filter(function(a){ return a.level === 'warn'; }).length + ' 处隐患建议处理');
+  var sub = worst === 'ok' ? '没有发现会导致打印失败的问题。' : (worst === 'err' ? '这些问题不解决，添加打印机会失败。' : '暂时能用，但换一台客户端或重启后可能出问题。');
+  var h = '<div class="verdict verdict-' + worst + '"><div class="verdict-mark">' + (worst === 'ok' ? '✓' : (worst === 'warn' ? '!' : '✕')) + '</div><div class="verdict-txt"><h3>' + esc(headline) + '</h3><p>' + esc(sub) + '</p></div></div>';
+  if(adv.length) h += '<div class="advice-list">' + adv.map(adviceHTML).join('') + '</div>';
+
+  var sp = d.spooler || {}; var compat = d.compat || {}; var lpd = (d.lpd || {}).state;
+  var fw = d.firewall || []; var rules = d.rules || []; var listen = (d.listen || []).map(String);
+  var printers = d.printers || []; var ports = d.ports || []; var shares = d.shares || []; var netPorts = ports.filter(function(p){ return p.host; });
+  var sharedPrinters = printers.filter(function(p){ return p.shared && !isVirtualPrinter(p); });
+
+  /* 系统信息：只放系统自身的信息（打印服务/队列/打印机数量已在顶部三项里，不重复说） */
+  var ovIps = (S.status || {}).ips || [];
+  var ovIp = ovIps.length ? ovIps[0].ip : '未获取';
+  var sysHtml = '';
+  sysHtml += '<div class="kv-row"><span class="kv-k">操作系统</span><span class="kv-right"><code>' + esc(shortOS(d.os)) + '</code><code>' + esc(d.build || '') + '</code></span></div>';
+  sysHtml += '<div class="kv-row"><span class="kv-k">系统版本号</span><span class="kv-right"><code>' + esc(d.osVersion || '—') + '</code></span></div>';
+  sysHtml += '<div class="kv-row"><span class="kv-k">本机角色</span><span class="kv-right"><span class="pill pill-' + (d.role === 'host' ? 'blue' : 'neutral') + '">' + esc(d.roleText || '') + '</span></span></div>';
+  sysHtml += '<div class="kv-row"><span class="kv-k">当前权限</span><span class="kv-right">' + (d.admin ? statusPill('管理员', 'ok') : statusPill('未提权', 'bad')) + '</span></div>';
+  sysHtml += '<div class="kv-row"><span class="kv-k">本机地址</span><span class="kv-right"><code>' + esc(ovIp) + '</code>' + (d.host ? '<span class="small muted">' + esc(d.host) + '</span>' : '') + '</span></div>';
+
+  /* 兼容性 */
+  var compHtml = COMPAT_META.map(function(m){
+    var c = compat[m.key] || {};
+    var pill;
+    if(!c.exists) pill = statusPill('未设置', 'neutral');
+    else if(c.value === m.good) pill = statusPill(m.goodText, 'ok');
+    else pill = statusPill(m.badText, 'warn');
+    return '<div class="kv-row"><span class="kv-k">' + esc(m.label) + '<small>' + esc(m.hint) + '</small></span><span class="kv-right">' + (c.exists ? '<code>' + esc(String(c.value)) + '</code>' : '') + pill + '</span></div>';
+  }).join('');
+
+  /* 监听端口 */
+  var portsHtml = '';
+  if(listen.length){
+    portsHtml += '<div class="portchips">' + listen.map(function(p){ return '<span class="pc">' + esc(PORT_LABEL[p] || ('TCP ' + p)) + '</span>'; }).join('') + '</div>';
+    portsHtml += '<div class="kv-row"><span class="kv-k">说明</span><span class="kv-right"><span class="small muted">有客户端来连时，主机至少要让 445 或 9100 处于监听</span></span></div>';
+  } else {
+    portsHtml += '<div class="kv-row"><span class="kv-k">445 / 515 / 631 / 9100</span><span class="kv-right">' + statusPill('均未监听', 'warn') + '</span></div>';
+    portsHtml += '<div class="kv-row"><span class="kv-k">说明</span><span class="kv-right"><span class="small muted">本机当前没有对外提供打印服务</span></span></div>';
+  }
+  portsHtml += '<div class="kv-row"><span class="kv-k">网络端口总数</span><span class="kv-right"><code>' + netPorts.length + '</code> 个指向 IP</span></div>';
+
+  /* 防火墙与功能 */
+  var fwHtml = '';
+  var lpdTxt = lpd === 'Enabled' ? statusPill('已启用', 'ok') : (lpd === 'Disabled' ? statusPill('未启用', 'warn') : statusPill('未知（需管理员）', 'neutral'));
+  fwHtml += '<div class="kv-row"><span class="kv-k">LPD 打印服务</span><span class="kv-right">' + lpdTxt + '</span></div>';
+  fwHtml += '<div class="kv-row"><span class="kv-k">防火墙配置</span><span class="kv-right">' + (fw.length ? fw.map(function(f){ return statusPill((f.name === 'Domain' ? '域' : f.name === 'Private' ? '专用' : f.name === 'Public' ? '公用' : f.name) + (f.enabled ? ' 开' : ' 关'), f.enabled ? 'neutral' : 'ok'); }).join('') : statusPill('未知', 'neutral')) + '</span></div>';
+  fwHtml += '<div class="kv-row"><span class="kv-k">PrintKit 放行规则</span><span class="kv-right">' + (rules.length ? statusPill(rules.length + ' 条', 'ok') : statusPill('未添加', 'neutral')) + '</span></div>';
+  var smb = d.smb || {};
+  if(smb.clientSig !== undefined || smb.serverSig !== undefined){
+    fwHtml += '<div class="kv-row"><span class="kv-k">SMB 实际配置</span><span class="kv-right small muted">服务端签名 ' + (smb.serverSig ? '强制' : '不强制') + ' · 客户端签名 ' + (smb.clientSig ? '强制' : '不强制') + '</span></div>';
+  }
+
+  /* 卡片顺序：先放决定打印成败的（打印机 → 共享 → 端口），系统信息放到最后 */
+  var compCard = '<div class="rcard"><h5>共享兼容性 <em>只读当前状态</em></h5>' + compHtml + '</div>';
+  var portsCard = '<div class="rcard"><h5>监听端口 <em>445 / 515 / 631 / 9100</em></h5>' + portsHtml + '</div>';
+  var fwCard = '<div class="rcard"><h5>防火墙与功能 <em>跨系统关键项</em></h5>' + fwHtml + '</div>';
+  var sysCard = '<div class="rcard"><h5>系统信息 <em>' + esc(d.host || '') + '</em></h5>' + sysHtml + '</div>';
+
+  /* 打印机表：第一类是能出纸的真实打印机（优先排默认/正常），第二类虚拟打印机折叠起来 */
+  var realP = printers.filter(function(p){ return !isVirtualPrinter(p); });
+  realP.sort(function(a, b){
+    var ua = (a.offline || a.status !== 'Normal') ? 1 : 0;
+    var ub = (b.offline || b.status !== 'Normal') ? 1 : 0;
+    if(ua !== ub) return ua - ub;
+    if(!!b.default !== !!a.default) return b.default ? 1 : -1;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'zh');
+  });
+  var virtP = printers.filter(isVirtualPrinter);
+  function printerRows(list){
+    return list.map(function(p){
+      var stPill = p.offline ? statusPill('脱机', 'bad') : (p.status === 'Normal' ? statusPill('正常', 'ok') : statusPill(p.status || '未知', 'warn'));
+      var sh = p.shared ? statusPill('共享为 ' + (p.shareName || '—'), 'blue') : '<span class="muted">—</span>';
+      return '<tr><td><b>' + esc(p.name) + '</b>' + (p.default ? ' <span class="tag">默认</span>' : '') + '</td><td>' + esc(p.driver || '—') + '</td><td class="mono">' + esc(p.port || '—') + '</td><td>' + stPill + '</td><td>' + sh + '</td></tr>';
+    }).join('');
+  }
+  var tblHead = '<thead><tr><th>名称</th><th>驱动</th><th>端口</th><th>状态</th><th>共享</th></tr></thead>';
+  var prHtml = '<div class="rcard" style="margin-bottom:16px"><h5>能出纸的打印机 <em>' + realP.length + ' 台</em></h5>';
+  if(realP.length){
+    prHtml += '<div class="tbl-wrap"><table class="tbl">' + tblHead + '<tbody>' + printerRows(realP) + '</tbody></table></div>';
+  } else {
+    prHtml += '<div class="empty-state">没有检测到能出纸的打印机。</div>';
+  }
+  if(virtP.length){
+    prHtml += '<details class="fold virt-fold"><summary>虚拟打印机（' + virtP.length + ' 台，不能出纸）</summary>' +
+      '<div class="tbl-wrap"><table class="tbl tbl-sm">' + tblHead + '<tbody>' + printerRows(virtP) + '</tbody></table></div></details>';
+  }
+  prHtml += '</div>';
+
+  /* 端口表 */
+  var poHtml = '';
+  if(netPorts.length){
+    poHtml = '<div class="rcard" style="margin-bottom:16px"><h5>指向 IP 的打印端口 <em>' + netPorts.length + ' 个</em></h5><div class="tbl-wrap"><table class="tbl tbl-sm"><thead><tr><th>端口名</th><th>打印机地址</th><th>端口</th><th>协议</th></tr></thead><tbody>' + netPorts.map(function(p){
+      return '<tr><td>' + esc(p.name) + '</td><td class="mono">' + esc(p.host) + '</td><td class="mono">' + esc(p.port) + '</td><td>' + esc(p.protocol || '') + '</td></tr>';
+    }).join('') + '</tbody></table></div></div>';
+  }
+
+  /* 共享：没共享的一键共享，不再让用户去 Windows 属性里手动勾 */
+  var shHtml = '<div class="rcard"><h5>本机共享 <em>' + sharedPrinters.length + ' 台打印机共享' + (shares.length ? ' · ' + shares.length + ' 个文件夹共享' : '') + '</em></h5>';
+  if(sharedPrinters.length){
+    var ip0 = ((S.status || {}).ips || [])[0];
+    var ipShow = ip0 ? ip0.ip : '主机IP';
+    shHtml += sharedPrinters.map(function(p){
+      var unc = '\\\\' + ipShow + '\\' + (p.shareName || '');
+      var bad = /\s/.test(p.shareName || '');
+      return '<div class="kv-row"><span class="kv-k"><code>' + esc(unc) + '</code></span><span class="kv-right">' + (bad ? statusPill('共享名含空格', 'warn') : statusPill('可给客户端照抄', 'ok')) + '</span></div>';
+    }).join('');
+  }
+  var unsharedP = realP.filter(function(p){ return !p.shared; });
+  if(unsharedP.length){
+    if(sharedPrinters.length) shHtml += '<hr style="border:0;border-top:1px solid var(--line-2);margin:10px 0">';
+    shHtml += unsharedP.map(function(p){
+      return '<div class="kv-row"><span class="kv-k">' + esc(p.name) + '</span><span class="kv-right"><button type="button" class="btn btn-primary btn-sm" data-quick-share="' + esc(p.name) + '">一键共享 <span class="arr">→</span></button></span></div>';
+    }).join('');
+  }
+  if(!realP.length){
+    shHtml += '<div class="empty-state">还没有能出纸的打印机。 <button type="button" class="btn btn-primary btn-sm" data-wizard-local="1">一键找回打印机 <span class="arr">→</span></button></div>';
+  }
+  if(shares.length){
+    shHtml += '<div class="kv-row" style="margin-top:6px"><span class="kv-k">共享文件夹</span><span class="kv-right small muted">' + shares.map(function(s){ return esc(s.name); }).join(' · ') + '</span></div>';
+  }
+  shHtml += '</div>';
+
+  h += prHtml + '<div class="report-grid" style="grid-template-columns:1fr">' + poHtml + shHtml + '</div>';
+  h += '<div class="section-head" style="margin-top:26px"><h3>共享与系统细节</h3><span>一般不用动</span></div>';
+  h += '<div class="report-grid">' + compCard + portsCard + fwCard + sysCard + '</div>';
+  slot.innerHTML = h;
+  renderCompatList();
+  $('#overviewStamp').textContent = '最近体检 ' + nowHM();
+}
+
+function runOverview(btn){
+  act(btn, '正在体检，约 5-15 秒…', function(){
+    return api('overview').then(function(r){
+      if(r.ok){ S.overview = r; }
+      renderOverview(r);
+      renderFwState();
+      if(r.ok){ toast('体检完成', 'ok'); } else { toast(r.message || '体检失败', 'err'); }
+    });
+  });
+}
+
+/* 体检建议里直接一键处理（不再让用户去别处找「兼容项 2 / 5」） */
+function quickCompat(btn){
+  var ids = String(btn.getAttribute('data-compat-quick') || '').split(',').map(function(x){ return Number(x); }).filter(function(x){ return x > 0; });
+  if(!ids.length) return;
+  var titles = COMPAT_ITEMS.filter(function(c){ return ids.indexOf(c.id) >= 0; }).map(function(c){ return c.title; });
+  confirmBox({
+    title: '一键应用兼容设置',
+    html: '将修改：<b>' + esc(titles.join('、')) + '</b><br><br>会放宽本机共享的安全设置（仅内网办公环境用）；修改前自动备份注册表，可在「修改记录」里还原。',
+    okText: '确认并应用', danger: true
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在应用…', function(){
+      return api('host_compat', {items: ids}).then(function(r){
+        toast(r.ok ? (r.message || '已应用') : (r.error || r.message || '应用失败'), r.ok ? 'ok' : 'err');
+        if(r.ok){ loadStatus(false); refreshSilentOverview(); }
+      });
+    });
+  });
+}
+
+/* 总览「本机共享」：点一次直接完成共享 + 兼容 + LPD + 防火墙 + 重启服务 */
+function quickSharePrinter(btn){
+  var name = btn.getAttribute('data-quick-share') || '';
+  if(!name) return;
+  var share = wzGuessShare(name);
+  confirmBox({
+    title: '一键共享「' + name + '」',
+    html: '将共享为 <code>' + esc(share) + '</code>，并放宽共享兼容（改前备份注册表）、启用 LPD、放行防火墙、重启打印服务。<br><br>约 1 分钟，仅建议内网办公环境使用。',
+    okText: '开始一键共享', danger: true
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在一键共享…', function(){
+      return api('host_prepare', {printer: name, share: share, compat: true}).then(function(r){
+        toast(r.ok ? (r.message || '已共享') : (r.message || '共享失败'), r.ok ? 'ok' : 'err');
+        if(!r.ok && r.error) toast(String(r.error).slice(0, 160), 'err');
+        return api('overview').then(function(o){
+          if(o.ok){ S.overview = o; renderOverview(o); renderFwState(); }
+        });
+      });
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 主机端修复 */
+var COMPAT_ITEMS = [
+  {id:1, title:'关闭打印 RPC 隐私认证', solves:'0x0000011b', risk:'中', desc:'Win10/11 默认强制 RPC 隐私认证，旧主机或旧驱动会直接拒绝共享连接。关掉它恢复兼容，代价是打印 RPC 不再强制加密。', path:'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Print', values:[['RpcAuthnLevelPrivacyEnabled',0]]},
+  {id:2, title:'允许来宾访问', solves:'拒绝访问 / 连 Win7 老主机', risk:'中', desc:'Win10 1709 以后默认禁止匿名访问 SMB 共享，连 Win7 的打印机常报「拒绝访问」。开启后允许来宾身份读取共享（即允许不安全的来宾登录）。', path:'HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters', values:[['AllowInsecureGuestAuth',1]]},
+  {id:3, title:'服务端不强制 SMB 签名', solves:'Win11 24H2 共享连不上', risk:'低', desc:'Win11 24H2 起服务端默认强制 SMB 签名，老客户端（Win7 / 老版本 Linux）连不上。关闭强制签名。', path:'HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters', values:[['RequireSecuritySignature',0]]},
+  {id:4, title:'客户端不强制 SMB 签名', solves:'连老主机被拒', risk:'低', desc:'本机去连别人时不强制要求 SMB 签名，方便连 Win7 / 老 NAS 上的共享打印机。', path:'HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters', values:[['RequireSecuritySignature',0]]},
+  {id:5, title:'放宽驱动安装限制', solves:'0x00000bcb / 无法安装驱动', risk:'中', desc:'允许非管理员安装共享打印机下发的驱动，并信任指定服务器下发的驱动包（Point and Print 限制）。这是 PrintNightmare 之后的默认限制，放宽会降低防护。', path:'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Printers\\PointAndPrint', values:[['RestrictDriverInstallationToAdministrators',0],['Restricted',0],['TrustedServers',0]]}
+];
+
+/* 每项兼容设置对应的体检结果：在主机端 03 直接标出「当前已生效 / 待处理」 */
+var COMPAT_STATE = {
+  1:{key:'rpc', good:0, absent:'ok'},
+  2:{key:'guest', good:1, absent:'need'},
+  3:{key:'smbsrv', good:0, absent:'ok'},
+  4:{key:'smbcli', good:0, absent:'ok'},
+  5:{key:'pnp', good:0, absent:'need'}
+};
+function compatState(id){
+  var m = COMPAT_STATE[id]; if(!m) return 'unknown';
+  var ov = (S.overview && S.overview.ok) ? S.overview.data : null;
+  if(!ov || !ov.compat) return 'unknown';
+  var c = ov.compat[m.key];
+  if(!c || !c.exists) return m.absent;
+  return c.value === m.good ? 'ok' : 'need';
+}
+function renderCompatList(){
+  var ovIds = {};
+  if(S.overview && S.overview.advice){
+    S.overview.advice.forEach(function(a){ if(a.action === 'compat' && a.compatIds) a.compatIds.forEach(function(id){ ovIds[id] = 1; }); });
+  }
+  var rows = COMPAT_ITEMS.map(function(c){ return {c:c, st:compatState(c.id)}; });
+  rows.sort(function(a, b){
+    var ao = a.st === 'ok' ? 1 : 0, bo = b.st === 'ok' ? 1 : 0;
+    if(ao !== bo) return ao - bo;
+    return a.c.id - b.c.id;
+  });
+  /* 体检刷新后保留用户已勾选的待处理项；已生效项只展示、不参与应用 */
+  S.compatChecked = $$('#compatList input:not(:disabled):checked').map(function(i){ return +i.value; });
+  $('#compatList').innerHTML = rows.map(function(row){
+    var c = row.c, done = row.st === 'ok';
+    var checked = done || S.compatChecked.indexOf(c.id) >= 0;
+    var vals = c.values.map(function(v){ return v[0] + ' = ' + v[1]; }).join('  ·  ');
+    var flags = '';
+    if(done) flags += '<span class="opt-flag opt-done">当前已生效</span>';
+    else if(ovIds[c.id]) flags += '<span class="opt-flag">体检建议</span>';
+    return '<label class="opt' + (done ? ' is-done' : '') + (checked && !done ? ' checked' : '') + '" data-cid="' + c.id + '">' +
+      '<input type="checkbox" value="' + c.id + '"' + (checked ? ' checked' : '') + (done ? ' disabled' : '') + '>' +
+      '<div class="opt-body"><div class="opt-title"><strong>' + esc(c.title) + '</strong><span class="tag tag-risk">风险 ' + esc(c.risk) + '</span><span class="tag">解决 ' + esc(c.solves) + '</span>' + flags + '</div>' +
+      '<p>' + esc(c.desc) + '</p><code>' + esc(c.path) + '  →  ' + esc(vals) + '</code></div></label>';
+  }).join('');
+  updateCompatBtn();
+}
+function updateCompatBtn(){
+  var ids = $$('#compatList input:not(:disabled):checked').map(function(i){ return +i.value; });
+  S.compatChecked = ids;
+  var btn = $('#btnCompat');
+  btn.disabled = ids.length === 0;
+  btn.textContent = '备份注册表并应用所选（' + ids.length + ' 项）';
+  $$('#compatList .opt').forEach(function(o){ var inp = $('input', o); o.classList.toggle('checked', !!inp.checked && !inp.disabled); });
+}
+$('#compatList').addEventListener('change', function(e){ if(e.target && e.target.type === 'checkbox' && !e.target.disabled) updateCompatBtn(); });
+
+function applyCompat(btn){
+  var ids = $$('#compatList input:checked').map(function(i){ return +i.value; });
+  if(!ids.length){ toast('先勾选要修复的项', 'warn'); return; }
+  var titles = COMPAT_ITEMS.filter(function(c){ return ids.indexOf(c.id) >= 0; }).map(function(c){ return c.title; });
+  confirmBox({
+    title:'应用共享兼容性修复',
+    html:'将修改以下 ' + ids.length + ' 项注册表设置：<br><b>' + esc(titles.join('、')) + '</b><br><br>这会降低 SMB 安全等级，只建议在客户内网环境使用。修改前会自动导出注册表备份。',
+    okText:'备份并应用', danger:true
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在备份并写入…', function(){
+      return api('host_compat', {items: ids}).then(function(r){
+        $('#resCompat').innerHTML = resultHTML(r);
+        if(r.ok || (r.data && r.data.items)) { renderCompatResultDetail(r); }
+        if(r.ok){
+          toast('兼容性修复已应用', 'ok');
+          S.compatChecked = [];
+          $$('#compatList input:not(:disabled)').forEach(function(i){ i.checked = false; });
+          updateCompatBtn();
+          refreshSilentOverview();
+        }
+        loadStatus(false);
+      });
+    });
+  });
+}
+function renderCompatResultDetail(r){
+  var items = (r.data && r.data.items) || [];
+  if(!items.length) return;
+  var html = '<div class="mini-status" style="margin-top:10px">' + items.map(function(it){
+    return '<span><i class="led ' + (it.ok ? 'ok' : 'bad') + '" style="display:inline-block;margin-right:6px"></i>' + esc(it.title) + '：<b>' + (it.ok ? '已写入并验证' : '失败') + '</b></span>';
+  }).join('') + '</div>';
+  if(r.data.backupDir) html += '<p class="hint">注册表备份目录：<code>' + esc(r.data.backupDir) + '</code></p>';
+  $('#resCompat').insertAdjacentHTML('beforeend', html);
+}
+
+function clearQueue(btn){
+  confirmBox({
+    title:'清空打印队列并重启打印服务',
+    html:'将停止 Print Spooler，删除 <code>spool\\PRINTERS</code> 下所有待打印任务，然后重新启动服务。<br><br>正在排队的文档会丢失（打印中的那张也会被取消）。',
+    okText:'清空并重启', danger:true
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在清空并重启…', function(){
+      return api('clear_queue').then(function(r){
+        $('#resClear').innerHTML = resultHTML(r);
+        if(r.ok) toast('队列已清空，打印服务已重启', 'ok');
+        loadStatus(false);
+      });
+    });
+  });
+}
+
+function createPort(btn){
+  var ip = $('#portIp').value.trim();
+  var kindBtn = $('#portKind .seg-btn.active');
+  var kind = kindBtn ? kindBtn.dataset.kind : 'raw';
+  var queue = $('#portQueue').value.trim();
+  if(!isIP(ip)){ toast('IP 格式不对，例如 192.168.1.200', 'warn'); $('#portIp').focus(); return; }
+  if(kind === 'lpr' && !queue){ toast('LPR 方式需要填共享队列名', 'warn'); $('#portQueue').focus(); return; }
+  act(btn, '正在创建端口…', function(){
+    return api('create_port', {ip: ip, port:'9100', kind: kind, queue: queue}).then(function(r){
+      $('#resPort').innerHTML = resultHTML(r);
+      if(r.ok){ toast('端口已就绪', 'ok'); loadPorts(); }
+    });
+  });
+}
+
+function loadPorts(){
+  return api('ports').then(function(r){
+    if(!r.ok) return;
+    var net = (r.data.items || []).filter(function(p){ return p.host; });
+    if(!net.length){ $('#hostPorts').innerHTML = '<p class="muted small" style="margin:8px 0 0">还没有指向 IP 的打印端口。</p>'; return; }
+    $('#hostPorts').innerHTML = '<table class="tbl tbl-sm" style="margin-top:8px"><thead><tr><th>端口名</th><th>地址</th><th>端口</th><th>协议</th></tr></thead><tbody>' + net.map(function(p){
+      return '<tr><td>' + esc(p.name) + '</td><td class="mono">' + esc(p.host) + '</td><td class="mono">' + esc(p.port) + '</td><td>' + esc(p.protocol || '') + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  });
+}
+
+function loadShares(){
+  return api('shares').then(function(r){
+    var box = $('#shareList');
+    if(!r.ok){ box.innerHTML = '<p class="muted small">读取共享失败：' + esc(r.error || r.message || '') + '</p>'; return; }
+    S.shares = r.data;
+    var items = r.data.items || [];
+    if(!items.length){
+      box.innerHTML = '<div class="empty-state">本机还没有共享任何打印机。 <button type="button" class="btn btn-primary btn-sm" data-wizard-host="1">一键共享本机打印机 <span class="arr">→</span></button></div>';
+      return;
+    }
+    var ip0 = ((S.status || {}).ips || [])[0];
+    var ipShow = ip0 ? ip0.ip : '主机IP';
+    box.innerHTML = items.map(function(it){
+      var share = it.share || '';
+      var unc = '\\\\' + ipShow + '\\' + share;
+      var bad = /\s/.test(share);
+      return '<div class="share-item"><div class="share-main"><div class="share-unc"><code>' + esc(unc) + '</code><button type="button" class="iconbtn" data-copy="' + esc(unc) + '">复制路径</button></div>' +
+        '<div class="share-meta">' + esc(it.name) + ' · 驱动 ' + esc(it.driver || '—') + (bad ? ' <span class="tag tag-risk">含空格，Linux 可能连不上</span>' : '') + '</div></div>' +
+        '<div class="share-side"><span class="mini-label">共享名</span><code>' + esc(share || '（未命名）') + '</code></div></div>';
+    }).join('');
+  });
+}
+
+/* ------------------------------------------------------------------ Windows 客户端 */
+function loadDrivers(){
+  return api('drivers').then(function(r){
+    if(!r.ok){ $('#driverCount').textContent = '读取失败'; return; }
+    S.drivers = r.data.items || []; S.driversLoaded = true;
+    $('#driverOptions').innerHTML = S.drivers.map(function(d){ return '<option value="' + esc(d.name) + '"></option>'; }).join('');
+    $('#driverCount').textContent = '本机可用 ' + S.drivers.length + ' 个';
+  });
+}
+
+function addShare(btn){
+  var host = $('#aHost').value.trim();
+  var share = $('#aShare').value.trim();
+  if(!host){ toast('先填主机 IP 或计算机名', 'warn'); $('#aHost').focus(); return; }
+  if(!share){ toast('填主机的共享名，例如 HP1020', 'warn'); $('#aShare').focus(); return; }
+  if(/\s/.test(share)){ toast('共享名带了空格：Linux 一定连不上，Windows 也容易失败，请先到主机改成不含空格的名字', 'warn'); }
+  act(btn, '正在连接共享…', function(){
+    return api('add_share_printer', {host: host, share: share}).then(function(r){
+      $('#resShare').innerHTML = resultHTML(r);
+      if(r.ok) toast('共享打印机已添加', 'ok');
+      loadStatus(false);
+    });
+  });
+}
+
+function test445(btn){
+  var host = $('#aHost').value.trim();
+  if(!host){ toast('先填主机 IP 或计算机名', 'warn'); $('#aHost').focus(); return; }
+  act(btn, '探测中…', function(){
+    return api('probe', {host: host}).then(function(r){
+      var p445 = ((r.data || {}).ports || []).filter(function(p){ return p.port === 445; })[0];
+      if(r.ok){
+        if(p445 && p445.open){
+          r.ok = true;
+          r.message = '445 可达（' + (p445.ms != null ? p445.ms + ' ms' : '已连接') + '），可以试方式 A';
+          r.lines = (r.lines || []).filter(function(l){ return l.indexOf('445') >= 0 || l.indexOf('Ping') === 0; });
+          r.advice = (r.advice || []).slice(0, 2).map(function(x){ var c = Object.assign({}, x); delete c.goto; delete c.label; return c; });
+        } else {
+          r.ok = false;
+          r.message = '445 不可达：SMB 共享这条路走不通，直接改走方式 B';
+          r.error = 'TCP 445 连接失败（' + host + '）。常见原因：主机防火墙拦截、主机没开文件与打印机共享、不在同一网段。';
+          r.lines = [];
+          r.advice = [{level:'err', title:'改走 IP 直连（方式 B）', text:'不依赖 SMB，在下面方式 B 里填同一个 IP，直接在 9100 端口上添加打印机。', goto:'client', label:'去方式 B'}];
+        }
+      }
+      $('#resShare').innerHTML = resultHTML(r);
+    });
+  });
+}
+
+function setCred(btn, mode){
+  var host = $('#aHost').value.trim();
+  if(!host){ toast('先填主机 IP 或计算机名', 'warn'); $('#aHost').focus(); return; }
+  if(mode === 'delete'){
+    act(btn, '清除中…', function(){
+      return api('set_credential', {host: host, mode:'delete'}).then(function(r){
+        $('#resShare').innerHTML = resultHTML(r);
+      });
+    });
+    return;
+  }
+  var user = $('#aUser').value.trim(); var pass = $('#aPass').value;
+  if(!user || !pass){ toast('主机账号和密码都要填', 'warn'); return; }
+  act(btn, '写入中…', function(){
+    return api('set_credential', {host: host, user: user, pass: pass}).then(function(r){
+      $('#resShare').innerHTML = resultHTML(r);
+      if(r.ok){ $('#aPass').value = ''; toast('凭据已写入', 'ok'); }
+    });
+  });
+}
+
+function syncBName(){
+  var ip = $('#bIp').value.trim();
+  var nameEl = $('#bName');
+  if(!nameEl.value || /^IP_[\d.]*$/.test(nameEl.value)){ nameEl.value = ip ? ('IP_' + ip) : ''; }
+}
+
+function addIp(btn){
+  syncBName();
+  var ip = $('#bIp').value.trim();
+  var port = $('#bPort').value.trim() || '9100';
+  var kindBtn = $('#bKind .seg-btn.active');
+  var kind = kindBtn ? kindBtn.dataset.kind : 'raw';
+  var queue = $('#bQueue').value.trim();
+  var name = $('#bName').value.trim();
+  var driver = $('#bDriver').value.trim();
+  if(!isIP(ip)){ toast('IP 格式不对，例如 192.168.1.200', 'warn'); $('#bIp').focus(); return; }
+  if(kind === 'raw' && !/^\d+$/.test(port)){ toast('端口号要是数字，通常填 9100', 'warn'); $('#bPort').focus(); return; }
+  if(kind === 'lpr' && !queue){ toast('LPR 方式需要填主机共享名', 'warn'); $('#bQueue').focus(); return; }
+  if(!name) name = 'IP_' + ip;
+  if(!driver){ toast('选一个本机已安装的驱动；没有就去「驱动仓库」装', 'warn'); $('#bDriver').focus(); return; }
+  var target = kind === 'lpr' ? (ip + ' · LPR 队列 ' + queue) : (ip + ':' + port);
+  confirmBox({
+    title:'添加 IP 直连打印机',
+    html:'将在本机添加一台打印机：<br><code>' + esc(name) + '</code><br>指向 <code>' + esc(target) + '</code><br>驱动 <code>' + esc(driver) + '</code><br><br>如果端口不存在会先创建端口。',
+    okText:'创建并添加', danger:false
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在创建端口并添加…', function(){
+      return api('add_ip_printer', {ip: ip, port: port, kind: kind, queue: queue, name: name, driver: driver}).then(function(r){
+        $('#resIp').innerHTML = resultHTML(r);
+        if(r.ok) toast('打印机已添加', 'ok');
+        loadStatus(false); loadPorts();
+      });
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 连通探测 */
+function runProbe(btn){
+  var host = $('#probeHost').value.trim();
+  if(!host){ toast('填主机 IP 或计算机名', 'warn'); $('#probeHost').focus(); return; }
+  act(btn, '正在探测…', function(){
+    return api('probe', {host: host}).then(function(r){
+      renderProbe(r);
+      if(r.ok) toast('探测完成', 'ok');
+    });
+  });
+}
+function renderProbe(r){
+  var slot = $('#probeResult');
+  slot.classList.remove('empty');
+  if(!r.ok){ slot.innerHTML = resultHTML(r); return; }
+  var d = r.data || {}; var adv = r.advice || []; var ports = d.ports || [];
+  var openN = ports.filter(function(p){ return p.open; }).length;
+  var worst = adv.some(function(a){ return a.level === 'err'; }) ? 'err' : (adv.some(function(a){ return a.level === 'warn'; }) ? 'warn' : 'ok');
+  var h = '<div class="verdict verdict-' + worst + '"><div class="verdict-mark">' + (openN ? String(openN) : '!') + '</div><div class="verdict-txt"><h3>' + esc(d.host) + (d.resolved && d.resolved.length && d.resolved[0] !== d.host ? ' · ' + esc(d.resolved[0]) : '') + '</h3><p>ping ' + (d.ping ? '通' : '不通') + (d.pingMs != null ? '（' + d.pingMs + ' ms）' : '') + ' · ' + openN + ' / ' + ports.length + ' 个打印端口开放</p></div><div class="verdict-meta"><span>探测时间</span><b>' + nowHM() + '</b></div></div>';
+  h += '<div class="probe-tiles">';
+  h += '<div class="ptile ' + (d.ping ? 'open' : 'closed') + '"><div class="p-port">PING</div><div class="p-name">ICMP 可达性</div><div class="p-state"><i></i>' + (d.ping ? '通' : '不通') + '</div></div>';
+  h += ports.map(function(p){
+    return '<div class="ptile ' + (p.open ? 'open' : 'closed') + '"><div class="p-port">' + p.port + '</div><div class="p-name">' + esc(p.label) + '</div><div class="p-state"><i></i>' + (p.open ? '开放' + (p.ms != null ? ' · ' + p.ms + 'ms' : '') : '关闭') + '</div></div>';
+  }).join('');
+  h += '</div>';
+  if(adv.length) h += '<div class="advice-list">' + adv.map(adviceHTML).join('') + '</div>';
+  if(r.lines && r.lines.length) h += '<div class="rcard"><h5>原始结果 <em>' + esc(d.host) + '</em></h5>' + r.lines.map(function(l){ return '<div class="kv-row"><span class="mono" style="font-size:12px">' + esc(l) + '</span></div>'; }).join('') + '</div>';
+  slot.innerHTML = h;
+}
+
+/* ------------------------------------------------------------------ Linux 连接卡（UOS / 麒麟 / Deepin / Ubuntu 等） */
+function buildUos(btn){
+  var ip = $('#uIp').value.trim(); var share = $('#uShare').value.trim(); var model = $('#uModel').value.trim();
+  if(!isIP(ip)){ toast('主机 IP 格式不对，例如 192.168.1.10', 'warn'); $('#uIp').focus(); return; }
+  if(!share){ toast('填主机上打印机的共享名，例如 HP1020', 'warn'); $('#uShare').focus(); return; }
+  var hasSpace = /\s/.test(share);
+  var hasCjk = /[^\x00-\x7F]/.test(share);
+  var card = $('#uosCard');
+  card.classList.remove('empty');
+  var uris = [
+    {lvl:'首选', cls:'', uri:'lpd://' + ip + '/' + share},
+    {lvl:'备选', cls:'alt', uri:'ipp://' + ip + ':631/printers/' + share},
+    {lvl:'兜底', cls:'alt', uri:'socket://' + ip + ':9100'}
+  ];
+  var stamp = new Date(); var stampTxt = stamp.getFullYear() + '.' + pad(stamp.getMonth()+1) + '.' + pad(stamp.getDate()) + ' ' + pad(stamp.getHours()) + ':' + pad(stamp.getMinutes());
+  var h = '<div class="uos-doc-head"><div><h3>Linux（UOS / 麒麟 / Deepin / Ubuntu）· 连接 Windows 共享打印机</h3><div class="meta">主机 <code>' + esc(ip) + '</code>　共享名 <code>' + esc(share) + '</code>' + (model ? '　机型 <code>' + esc(model) + '</code>' : '') + '<br>生成时间 ' + stampTxt + '</div></div><div class="uos-stamp">PRINTKIT<br>连接卡</div></div>';
+  if(hasSpace || hasCjk){
+    h += '<div class="uos-prereq" style="background:var(--red-soft);border-color:var(--red-line);color:var(--red-ink)"><span>!</span><div><b>共享名 ' + (hasSpace ? '含空格' : '含中文') + '。</b>' + (hasSpace ? 'Linux 打印管理器的 URI 里空格会截断地址，几乎必然失败。' : '部分 Linux 版本对中文共享名支持不好。') + '请先在 Windows 主机上把共享名改成纯英文数字（如 HP1020），再重新生成。</div></div>';
+  }
+  h += '<div class="uos-prereq"><span>⚠</span><div><b>前提（缺一项都连不上）：</b>Windows 主机已导入「开启LPD和共享.reg」并重启打印服务；已启用 LPD 服务；防火墙放行 515 / 631 / 9100。</div></div>';
+  h += '<div class="uos-sec">第一步 · 在打印管理器里填下面任意一条地址</div>';
+  h += uris.map(function(u){
+    return '<div class="uri-row ' + u.cls + '"><span class="lvl">' + u.lvl + '</span><code>' + esc(u.uri) + '</code><button type="button" class="iconbtn" data-copy="' + esc(u.uri) + '">复制</button></div>';
+  }).join('');
+  h += '<div class="uos-sec">第二步 · 安装步骤</div><ol class="uos-steps">' +
+    '<li><b>开始菜单 → 打印管理器 → 添加打印机 → 查找地址</b>（或「手动添加」）。</li>' +
+    '<li>URI 按上面顺序填，<b>首选 lpd://</b>；连不上换 ipp://，再不行换 socket://' + ip + ':9100。</li>' +
+    '<li>驱动：列表里有同型号就直接选；没有就安装「04_离线驱动」里的 deb 包（奔图去 pantum.cn，兄弟去 brother.cn/project/DomesticOS），装完回来再选。</li>' +
+    '<li>找不到专用驱动时选 <b>Generic PostScript / PCL6</b> 通用驱动兜底。</li>' +
+    '<li>打一张测试页：<b>能打但乱码 → 换 PCL6 驱动；完全没反应 → 换 socket://' + ip + ':9100</b>。</li></ol>';
+  h += '<div class="uos-sec">命令行备用（终端里执行）</div><pre class="uos-pre"># 查看可用驱动\nlpinfo -m | grep -i -E "hp|pantum|brother"\n\n# 添加队列（先试 lpd，不行换 socket）\nlpadmin -p HP1020 -v lpd://' + esc(ip) + '/' + esc(share) + ' -E\nlpadmin -p HP1020 -v socket://' + esc(ip) + ':9100 -E\n\n# 有 PPD 文件时指定驱动\nlpadmin -P /path/to/驱动.ppd -p HP1020 -v socket://' + esc(ip) + ':9100 -E\n\n# 启用并打印测试页\ncupsenable HP1020 && lpadmin -d HP1020\nlp -d HP1020 /usr/share/cups/data/testprint</pre>';
+  h += '<div class="uos-sec">常见坑</div><ul class="uos-pit">' +
+    '<li><b>HP 老机型（1020/1027）</b>走 SMB 能连上但打不出 → 必须走 9100 或 IPP。</li>' +
+    '<li>共享名不能带空格，中文共享名建议先在 Windows 改成英文。</li>' +
+    '<li>主机重启后 IP 变了 → 必须在路由器做 IP-MAC 绑定。</li>' +
+    '<li>连不上先确认主机 515 端口在监听（主机端修复 → 启用 LPD 服务）。</li></ul>';
+  h += '<div class="uos-foot"><button type="button" class="btn btn-primary btn-sm" id="btnSaveUos">保存为操作卡.txt</button><button type="button" class="btn btn-ghost btn-sm" id="btnCopyUos">复制全文</button><button type="button" class="btn btn-ghost btn-sm" data-goto="probe">去探测 515 / 631 / 9100 <span class="arr">→</span></button></div>';
+  card.innerHTML = h;
+  S.uosInfo = {ip: ip, share: share, model: model, uris: uris};
+  S.uosText = [
+    '【Linux 连接 Windows 共享打印机（UOS / 麒麟 / Deepin / Ubuntu）】',
+    '主机：' + ip + '　共享名：' + share + (model ? '　机型：' + model : ''),
+    '',
+    '前提：Windows 主机已导入 开启LPD和共享.reg，已启用 LPD 服务，防火墙放行 515 / 631 / 9100',
+    '',
+    '步骤：',
+    '1. 开始菜单 -> 打印管理器 -> 添加打印机 -> 查找地址',
+    '2. 输入 URI（三选一，从上往下试）：',
+    '   lpd://' + ip + '/' + share,
+    '   ipp://' + ip + ':631/printers/' + share,
+    '   socket://' + ip + ':9100',
+    '3. 共享名不能带空格，中文共享名建议先在 Windows 改成英文',
+    '4. 驱动：列表里有对应型号直接选；没有就装离线 deb 包再回来选；还不行选 Generic PostScript / PCL6',
+    '5. 打测试页：乱码换 PCL6；没反应换 socket://' + ip + ':9100',
+    '',
+    '命令行备用：',
+    '  lpinfo -m | grep -i -E "hp|pantum|brother"',
+    '  lpadmin -p HP1020 -v lpd://' + ip + '/' + share + ' -E',
+    '  lpadmin -p HP1020 -v socket://' + ip + ':9100 -E',
+    '  lpadmin -P /path/to/驱动.ppd -p HP1020 -v socket://' + ip + ':9100 -E',
+    '  cupsenable HP1020 && lpadmin -d HP1020',
+    '  lp -d HP1020 /usr/share/cups/data/testprint',
+    '',
+    '常见坑：',
+    '- HP 老机型（1020/1027）走 SMB 能连上但打不出 -> 必须走 9100 或 IPP',
+    '- 奔图 -> pantum.cn 下国产系统专用 deb；兄弟 -> brother.cn/project/DomesticOS 下 deb',
+    '- 主机重启后 IP 变了 -> 路由器做 IP-MAC 绑定',
+    '- 连不上先确认主机已启用 LPD 服务，并且 515 端口放行'
+  ].join('\n');
+  toast('连接卡已生成', 'ok');
+}
+function saveUos(btn){
+  if(!S.uosText){ toast('先生成连接卡', 'warn'); return; }
+  var nm = 'Linux连接卡_' + (S.uosInfo ? S.uosInfo.ip : '') + '.txt';
+  act(btn, '保存中…', function(){
+    return api('save_text', {name: nm, content: S.uosText}).then(function(r){
+      if(r.ok){
+        toast('已保存：' + r.message, 'ok');
+        var box = $('#uosCard');
+        box.insertAdjacentHTML('beforeend', '<div class="result-slot">' + resultHTML(r) + '</div>');
+      } else { toast(r.message || '保存失败', 'err'); }
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 驱动仓库 */
+function vaultLocalPrinters(){
+  return (S.vaultPrinters || []).filter(function(p){ return !isVirtualPrinter(p); });
+}
+/* 用本机真实打印机名里的型号特征词（带数字的，如 1020 / P3300DN / M1136）匹配 INF 里的适配机型 */
+function vaultMatchModels(models, printers){
+  var toks = [];
+  (printers || []).forEach(function(p){
+    var name = String(p.name || '');
+    (name.match(/[A-Za-z]{0,12}\d{2,}[A-Za-z0-9]*/g) || []).forEach(function(t){
+      if(t.length >= 4 && toks.indexOf(t.toLowerCase()) < 0) toks.push(t.toLowerCase());
+    });
+  });
+  if(!toks.length) return '';
+  for(var i = 0; i < (models || []).length; i++){
+    var ml = String(models[i] || '').toLowerCase();
+    for(var j = 0; j < toks.length; j++){ if(ml.indexOf(toks[j]) >= 0) return toks[j]; }
+  }
+  return '';
+}
+function renderVaultInstalled(){
+  var box = $('#vaultInstalled'); if(!box) return;
+  var list = wzRealDrivers(S.drivers || []);
+  var printers = vaultLocalPrinters();
+  if(!list.length){
+    box.innerHTML = '<div class="empty-state">本机还没有能出纸的打印驱动。<br><span>可以点右边让 Windows 更新去找，或把官网驱动包装进下面仓库。</span></div>';
+    return;
+  }
+  var used = {};
+  printers.forEach(function(p){ var d = String(p.driver || '').trim(); if(d){ (used[d] = used[d] || []).push(p.name); } });
+  box.innerHTML = list.map(function(d){
+    var users = used[d.name] || [];
+    var sub = (d.manufacturer ? esc(d.manufacturer) + ' · ' : '') + '在方式 B 和向导里可以直接选';
+    return '<div class="vault-drv"><b>' + esc(d.name) + '</b><span>' + sub + '</span>' +
+      (users.length ? '<div class="vault-used">正在给：' + esc(users.join('、')) + ' 使用</div>' : '<div class="vault-idle">暂时没有打印机用它</div>') +
+      '</div>';
+  }).join('');
+}
+function loadVaultInstalled(){
+  if(!$('#vaultInstalled')) return Promise.resolve();
+  return Promise.all([api('drivers'), api('printers')]).then(function(arr){
+    if(arr[0].ok){
+      S.drivers = arr[0].data.items || []; S.driversLoaded = true;
+      if($('#driverOptions')) $('#driverOptions').innerHTML = S.drivers.map(function(d){ return '<option value="' + esc(d.name) + '"></option>'; }).join('');
+      if($('#driverCount')) $('#driverCount').textContent = '本机可用 ' + S.drivers.length + ' 个';
+    }
+    if(arr[1].ok) S.vaultPrinters = (arr[1].data && arr[1].data.items) || [];
+    renderVaultInstalled();
+  });
+}
+function loadDriverDir(){
+  return api('driver_dir').then(function(r){
+    var box = $('#driversTable');
+    if(!r.ok){ box.innerHTML = '<p class="muted small">扫描失败：' + esc(r.error || '') + '</p>'; return; }
+    S.driverDir = r.data;
+    $('#driversDir').textContent = r.data.dir;
+    var items = r.data.items || [];
+    if(!items.length){
+      box.innerHTML = '<div class="empty-state">驱动包文件夹还是空的。<br><span>点上面的「打开文件夹」，把官网下载的驱动包（.exe / .zip / .inf / .deb）放进去，再点「重新扫描」；不知道去哪下载，展开下面的「去哪下载驱动」照着找。</span></div>';
+      return;
+    }
+    var printers = vaultLocalPrinters();
+    var baseDir = String(r.data.dir || '').replace(/[\\/]+$/, '');
+    box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>文件 / 适配机型</th><th>放在哪</th><th>大小 · 时间</th><th>操作</th></tr></thead><tbody>' + items.map(function(it){
+      var ex = '<span class="ext ext-' + esc(it.ext) + '">' + esc(it.ext) + '</span>';
+      var fullPath = baseDir + '\\' + String(it.rel || '').replace(/\//g, '\\');
+      var parentDir = fullPath.replace(/\\[^\\]*$/, '');
+      var modelsHtml = '';
+      if(it.ext === 'inf'){
+        var ms = it.models || [];
+        var total = it.modelTotal || ms.length;
+        var hit = vaultMatchModels(ms, printers);
+        if(ms.length) modelsHtml = '<div class="files-models">适配：' + esc(ms.slice(0, 3).join(' / ')) + (total > 3 ? ' 等 ' + total + ' 款机型' : '') + '</div>';
+        if(hit) modelsHtml += '<span class="files-match">可能是本机打印机的驱动（型号含 ' + esc(hit.toUpperCase()) + '）</span>';
+      } else if(it.ext === 'zip'){
+        modelsHtml = '<div class="files-models">' + (it.infCount ? '压缩包里有 ' + it.infCount + ' 个 .inf 驱动文件，解压后可以一键安装' : '压缩包里没有 .inf，解压后进文件夹找 .exe 安装包') + '</div>';
+      } else if(it.ext === 'deb'){
+        modelsHtml = '<div class="files-models">Linux（统信 UOS / 麒麟 / Deepin）安装包，拷到 Linux 电脑上双击安装</div>';
+      } else if(it.ext === 'exe' || it.ext === 'msi'){
+        modelsHtml = '<div class="files-models">厂商安装包：双击运行，一路点「下一步」，装完回来点「重新扫描」</div>';
+      } else if(it.ext === 'ppd'){
+        modelsHtml = '<div class="files-models">Linux 驱动描述文件，在打印管理器里添加驱动时选用</div>';
+      }
+      var action;
+      if(it.ext === 'inf') action = '<button type="button" class="btn btn-primary btn-sm" data-install="' + esc(it.rel) + '">安装此驱动</button>';
+      else if(it.ext === 'zip') action = '<button type="button" class="btn btn-ghost btn-sm" data-unzip="' + esc(it.rel) + '">解压并查看</button>';
+      else if(it.ext === 'deb') action = '<button type="button" class="iconbtn" data-copy="' + esc(fullPath) + '">复制路径</button>';
+      else action = '<button type="button" class="btn btn-ghost btn-sm" data-open-dir="' + esc(parentDir) + '">打开所在位置</button>';
+      return '<tr><td class="files-cell">' + ex + ' <b>' + esc(it.name) + '</b>' + modelsHtml + '</td><td class="mono">' + esc(it.group) + '</td><td class="mono">' + fmtSize(it.size) + '<br>' + esc(it.mtime) + '</td><td>' + action + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  });
+}
+function installInf(btn, rel){
+  confirmBox({
+    title:'安装驱动包',
+    html:'将把 <code>' + esc(rel) + '</code> 导入系统驱动库并安装（调用 Windows 的 pnputil）。<br><br>可能会弹出 Windows 驱动安装确认框；部分驱动装完后需要重新插拔打印机或重启电脑才生效。',
+    okText:'安装', danger:false
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在安装驱动…', function(){
+      return api('install_inf', {rel: rel}).then(function(r){
+        $('#resDrivers').innerHTML = resultHTML(r);
+        if(r.ok){ toast(r.message || '驱动已导入系统', 'ok'); S.driversLoaded = false; loadVaultInstalled().then(loadDriverDir); }
+        else { toast(r.message || '驱动安装失败', 'err'); }
+      });
+    });
+  });
+}
+function vaultUnzip(btn, rel){
+  act(btn, '正在解压…', function(){
+    return api('vault_unzip', {rel: rel}).then(function(r){
+      $('#resDrivers').innerHTML = resultHTML(r);
+      if(r.ok){ toast('已解压，下面列表已刷新', 'ok'); loadDriverDir(); }
+      else { toast(r.message || '解压失败', 'err'); }
+    });
+  });
+}
+function vaultUpdate(btn){
+  confirmBox({
+    title:'让 Windows 更新自动找驱动',
+    html:'程序会把本机认到的打印机型号交给 Windows 更新，自动搜索并安装匹配的驱动。<br><br>需要这台电脑能上网，通常 1–3 分钟，期间请不要关闭页面。',
+    okText:'开始查找', danger:false
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在找驱动，最多 3 分钟…', function(){
+      return api('driver_update', {}).then(function(r){
+        $('#resVaultUpdate').innerHTML = resultHTML(r);
+        if(r.ok){ toast('驱动已装好，列表已刷新', 'ok'); S.driversLoaded = false; loadVaultInstalled(); }
+        else { toast(r.message || '没找到驱动', 'err'); }
+      });
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 应急包 */
+function exportKit(btn){
+  var path = $('#kitPath').value.trim();
+  act(btn, '正在写出 GBK 脚本…', function(){
+    return api('export_kit', {path: path}).then(function(r){
+      var html = resultHTML(r);
+      if(r.ok){
+        html += '<ul class="kit-files">' + (r.data.files || []).map(function(f){ return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>';
+        html += '<div class="btn-row" style="margin-top:10px"><button type="button" class="btn btn-ghost btn-sm" data-open-dir="' + esc(r.data.dir) + '">打开导出目录</button></div>';
+        toast('应急包已导出', 'ok');
+        $('#kitPath').value = r.data.dir;
+      }
+      $('#resKit').innerHTML = html;
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 日志 */
+function loadLogs(){
+  return api('logs').then(function(r){
+    if(!r.ok) return;
+    S.logs = r.data.lines || [];
+    if($('#logPath')) $('#logPath').textContent = r.data.path || '';
+    if(S.active === 'logs') renderLogs();
+  });
+}
+function renderLogs(){
+  var box = $('#logConsole'); if(!box) return;
+  box.innerHTML = S.logs.map(function(l){ return '<div class="lg lg-' + esc(l.kind || 'info') + '">' + esc(l.t) + '</div>'; }).join('');
+  box.scrollTop = box.scrollHeight;
+}
+function logClient(text, kind){ api('log_client', {text: text, kind: kind || 'info'}); }
+
+/* ------------------------------------------------------------------ 错误速查（离线宝典） */
+var ERR_CATS = [
+  {k:'all', t:'全部'},
+  {k:'share', t:'共享连不上'},
+  {k:'driver', t:'驱动 / 安装'},
+  {k:'job', t:'打不出 / 卡住'},
+  {k:'system', t:'服务 / 权限 / 网络'},
+  {k:'local', t:'本机找不到打印机'},
+  {k:'linux', t:'Linux 客户端'}
+];
+var ERR_WHERE = {
+  host:{t:'在主机处理', c:'w-host'},
+  client:{t:'在客户端处理', c:'w-client'},
+  both:{t:'两端都看', c:'w-both'},
+  linux:{t:'Linux 端', c:'w-linux'},
+  local:{t:'本机', c:'w-local'}
+};
+var ERROR_BOOK = [
+  {code:'0x0000011b', title:'连共享打印机被拒绝（RPC 隐私认证拦截）', where:'host', cat:'share',
+   kw:'0011b rpc 隐私 拒绝 无法连接到打印机 共享连不上',
+   cause:'Win10/11 更新后主机要求更严格的 RPC 认证，旧客户端或旧驱动连不上。问题在主机，不在你这边。',
+   steps:[
+     '到主机那台电脑上打开本程序，点第 2 个大按钮「把这台电脑的打印机共享给其他电脑」，再点「一键配置好」——已自动关掉 RPC 隐私认证。',
+     '主机已经配置过还报错：到主机「主机端修复 → 共享兼容性修复」，勾选「关闭打印 RPC 隐私认证」，点「备份注册表并应用所选」。',
+     '重启主机的打印服务（主机端修复 → 清空队列并重启打印服务）。',
+     '主机不方便动：客户端别修共享了，直接走「Windows 客户端 → 方式 B」IP 直连 9100。'
+   ], goto:'client', label:'去 Windows 客户端'},
+  {code:'0x00000709', title:'无法设置默认打印机 / 连接被拒绝', where:'both', cat:'share',
+   kw:'0709 709 默认打印机 连接被拒 凭据',
+   cause:'多发生在 Win10 连 Win7 共享，或主机账号、来宾权限没放开。',
+   steps:[
+     '主机：一键配置好（或在共享兼容性修复里勾「允许来宾访问」「服务端不强制 SMB 签名」「客户端不强制 SMB 签名」）。',
+     '客户端：方式 A 展开「连不上？写入 Windows 凭据」，填主机的账号和开机密码；主机没密码就先设一个。',
+     '还不行：改走方式 B IP 直连。'
+   ], goto:'client', label:'去 Windows 客户端'},
+  {code:'0x00000bcb', title:'无法安装打印机驱动程序', where:'both', cat:'driver',
+   kw:'0bcb bcb 驱动 无法安装 安装驱动 Point and Print',
+   cause:'客户端装不上主机下发的驱动：要么主机的驱动安装限制没放宽，要么主机上的驱动本身不完整。',
+   steps:[
+     '主机：共享兼容性修复里勾「放宽驱动安装限制」并应用（总览体检里也可直接点「一键放宽」）。',
+     '主机：先装打印机厂商的完整驱动再共享，别用系统自带的通用驱动。',
+     '客户端：本地已有驱动的话别走共享，用方式 B 添加，不让主机下发驱动。',
+     '客户端没驱动：到「驱动仓库」装官方驱动包，或点「让 Windows 更新自动找驱动」。'
+   ], goto:'drivers', label:'去驱动仓库'},
+  {code:'0x00000035 / 0x80070035', title:'找不到网络路径', where:'both', cat:'share',
+   kw:'35 0035 80070035 网络路径 445 smb 不在同一网络',
+   cause:'SMB 共享用的 445 端口不通：主机没开机或休眠、不在同一个网络，或者被主机防火墙拦了。',
+   steps:[
+     '确认两台电脑连的是同一个路由器 / 同一个 Wi-Fi，主机没有休眠。',
+     '主机：「主机端修复 → 放行防火墙端口」。',
+     '到「连通探测」填主机 IP，看 445 和 9100 哪个开着。',
+     '445 不通、9100 通：直接用方式 B IP 直连，别再修共享。'
+   ], goto:'probe', label:'去连通探测'},
+  {code:'0x00000005', title:'拒绝访问（账号或来宾权限不对）', where:'client', cat:'share',
+   kw:'05 0005 拒绝访问 账号 密码 来宾 guest',
+   cause:'主机设了开机密码，或主机不允许匿名（来宾）访问共享。',
+   steps:[
+     '方式 A 展开「连不上？写入 Windows 凭据」，填主机账号和密码。',
+     '主机：共享兼容性修复勾「允许来宾访问」。',
+     '主机：打印机属性的「安全」里确认 Everyone 有打印权限；嫌麻烦就直接走方式 B。'
+   ], goto:'client', label:'去 Windows 客户端'},
+  {code:'0x00000bc4', title:'找不到打印机（共享名不对）', where:'client', cat:'share',
+   kw:'0bc4 bc4 找不到打印机 共享名 拼错',
+   cause:'共享名拼错、带了空格，或主机已经取消共享。',
+   steps:[
+     '到主机「主机端修复 → 本机共享一览」，照抄准确的共享名（不要带 \\\\ 前缀，不要带空格）。',
+     '用「连通探测」确认 445 通。',
+     '还不行：方式 B IP 直连。'
+   ], goto:'host', label:'去主机端修复'},
+  {code:'0x80070005', title:'拒绝访问（装驱动 / 清队列 / 改设置时）', where:'both', cat:'system',
+   kw:'80070005 拒绝访问 权限 管理员 uac 提权',
+   cause:'程序没拿到管理员权限，或系统安全策略拦了这项操作。',
+   steps:[
+     '点右上角「退出程序」，重新双击 exe，在 Windows 弹窗里点「是」。',
+     '看页面顶部是否显示「管理员权限」。',
+     '单位电脑被安全策略锁定的，需要请网管放开。'
+   ]},
+  {code:'0x800706ba', title:'RPC 服务器不可用', where:'client', cat:'share',
+   kw:'800706ba rpc 不可用 休眠 打印服务',
+   cause:'主机没开机 / 休眠、打印服务停了，或主机的远程调用被防火墙拦住。',
+   steps:[
+     '到主机：主机端修复 → 清空队列并重启打印服务。',
+     '主机：放行防火墙端口；确认没开飞行模式、没休眠。',
+     '用「连通探测」看 445 通不通；通了还报错就改走方式 B。'
+   ], goto:'host', label:'去主机端修复'},
+  {code:'0x00000040 / 0x80070040', title:'指定的网络名不再可用（连到一半断了）', where:'both', cat:'share',
+   kw:'40 0040 80070040 网络名 断线 休眠 ip 变了 固定ip',
+   cause:'连上之后主机休眠、网线松动或 IP 变了，连接被中断。',
+   steps:[
+     '把主机的睡眠关掉（电源设置 → 从不休眠），检查网线是否插紧。',
+     '在路由器里给主机和打印机绑定固定 IP（DHCP 静态分配）。',
+     '重新连接；还是不稳就改走方式 B，同样给打印机固定 IP。'
+   ]},
+  {code:'0x8007007e', title:'找不到指定的模块（装共享驱动时）', where:'client', cat:'driver',
+   kw:'8007007e 找不到指定的模块 模块 驱动 老hp 共享驱动',
+   cause:'主机下发的驱动缺文件或版本不对，常见于老 HP 打印机走共享。',
+   steps:[
+     '主机：装厂商完整驱动包后再共享。',
+     '客户端：别让主机下发驱动，改用方式 B，用本机已装好的驱动。',
+     '本机没驱动：驱动仓库里装 .inf，或让 Windows 更新自动找。'
+   ], goto:'drivers', label:'去驱动仓库'},
+  {code:'0x000005b4', title:'操作超时（等太久没反应）', where:'both', cat:'system',
+   kw:'5b4 超时 timeout 很慢 延迟',
+   cause:'主机响应太慢或网络丢包；装驱动时网络断了也会报这个。',
+   steps:[
+     '主机和客户端尽量都用网线连到同一个路由器，别隔太远、别跨 Wi-Fi。',
+     '用「连通探测」看 ping 的毫秒数是否很大或丢包。',
+     '装驱动超时：去官网下载完整安装包，拷到本机双击安装。'
+   ], goto:'probe', label:'去连通探测'},
+  {code:'无错误码', title:'提示「打印后台处理程序服务没有运行」', where:'both', cat:'system',
+   kw:'后台处理程序 spooler 服务没有运行 打印服务',
+   cause:'Windows 的打印服务（Print Spooler）停了，所有打印都会失败。',
+   steps:[
+     '本机或主机：主机端修复 → 清空队列并重启打印服务。',
+     '再点「打印服务设为自动启动」，避免下次开机又停。',
+     '如果是主机，重启后让客户端重新连接一次。'
+   ], goto:'host', label:'去主机端修复'},
+  {code:'无错误码', title:'文档卡在队列里 / 一直显示「正在打印」但不出纸', where:'both', cat:'job',
+   kw:'卡住 队列 正在打印 不出纸 挂起 排队',
+   cause:'队列被一个坏任务堵住，或者打印机自身离线、缺纸、卡纸。',
+   steps:[
+     '先看打印机：电源开没开、有没有纸、有没有卡纸、墨粉够不够。',
+     '清队列：主机端修复 → 清空队列并重启打印服务。',
+     '重新打一张测试页（向导首页第 1 个按钮，修好后可直接打测试页）。',
+     '还不行：多半是驱动不匹配，看下一条。'
+   ], goto:'host', label:'去主机端修复'},
+  {code:'无错误码', title:'能连上，但打不出来 / 打出来乱码 / 只出白纸', where:'client', cat:'job',
+   kw:'乱码 白纸 打不出 没反应 老hp 1020 1027 pcl6 通用驱动',
+   cause:'驱动和机型不匹配，典型是老 HP 1020 / 1027 走共享；也可能是端口不对。',
+   steps:[
+     '别修共享了，改走「Windows 客户端 → 方式 B」的 IP 直连 9100。',
+     '老 HP 激光机驱动选「HP Universal Printing PCL 6」或「PCL 5」。',
+     '乱码 → 换 PCL6 驱动或厂商对应型号驱动；完全没反应 → 确认 9100 端口通。',
+     '主机清一次队列再打测试页。'
+   ], goto:'client', label:'去 Windows 客户端'},
+  {code:'无错误码', title:'打印机显示「脱机」/ Offline', where:'both', cat:'job',
+   kw:'脱机 offline 休眠 usb 松了',
+   cause:'打印机没开机、休眠、USB 线或网线松了，或者电脑上勾了「脱机使用打印机」。',
+   steps:[
+     '关掉打印机电源等 10 秒再开，看指示灯亮不亮。',
+     '检查 USB 线两头或网线，换个 USB 口再试。',
+     '打开 Windows 的打印机设置，点这台打印机，确认没勾选「脱机使用打印机」。',
+     '网络打印机：用「连通探测」确认它的 IP 没变。'
+   ]},
+  {code:'无错误码', title:'添加打印机时找不到它 / 列表里只有 Microsoft Print to PDF', where:'local', cat:'local',
+   kw:'找不到打印机 只有 pdf microsoft print to pdf 添加打印机 新装 插线',
+   cause:'打印机没被识别成设备，或者驱动没装、设备被禁用了。',
+   steps:[
+     '回向导首页，点第 1 个大按钮「把插好线的打印机找回来」：程序会自动启用设备、加回队列、设为默认。',
+     '提示缺驱动时点「一键找驱动」，让 Windows 更新自动装好。',
+     '还是没有：确认 USB 线插紧或换个口；再到「驱动仓库」装厂商驱动包。'
+   ], local:true, goto:'drivers', label:'去驱动仓库'},
+  {code:'无错误码', title:'共享时提示失败 / 共享按钮是灰的，无法共享', where:'host', cat:'system',
+   kw:'共享失败 无法共享 灰色 共享按钮 共享名',
+   cause:'没装好驱动、打印服务异常、没管理员权限，或共享名带了空格 / 中文。',
+   steps:[
+     '用向导首页第 2 个大按钮一键共享（自动建共享名、开兼容、放行防火墙）。',
+     '共享名只用英文字母和数字，例如 HP1020。',
+     '还不行：确认以管理员身份运行，且打印服务在运行。'
+   ], goto:'host', label:'去主机端修复'},
+  {code:'无错误码', title:'Linux（统信 UOS / 麒麟 / Deepin / Ubuntu）连不上 Windows 共享', where:'linux', cat:'linux',
+   kw:'linux uos 麒麟 deepin ubuntu deb lpd ipp socket 共享',
+   cause:'主机没启用 LPD 服务或没放行端口，或共享名不合规、地址写法不对。',
+   steps:[
+     '主机：主机端修复里依次点「启用 LPD 服务」「放行防火墙端口」，并导入共享兼容设置。',
+     '到「Linux 连接卡」填主机 IP 和共享名，按生成的操作步骤照做。',
+     '共享名不能有空格或中文；首选 lpd://，不行换 ipp://，再不行换 socket://主机IP:9100。',
+     '驱动：先在打印管理器里找同型号；没有就装厂商国产系统 deb 包，最后用 Generic PostScript / PCL6 兜底。'
+   ], goto:'uos', label:'去 Linux 连接卡'},
+  {code:'无错误码', title:'Windows 11 24H2 更新后，老共享突然连不上', where:'host', cat:'share',
+   kw:'24h2 win11 更新 共享 连不上 smb 签名',
+   cause:'24H2 起主机默认强制 SMB 签名，Win7 或老 Linux 客户端连不上。',
+   steps:[
+     '主机：共享兼容性修复勾「服务端不强制 SMB 签名」「客户端不强制 SMB 签名」并应用。',
+     '重启主机打印服务后让客户端重连。',
+     '嫌麻烦就走方式 B（9100 直连），不受 SMB 策略影响。'
+   ], goto:'host', label:'去主机端修复'},
+  {code:'无错误码', title:'提示「Windows 无法连接到打印机。请检查打印机名并重试」', where:'client', cat:'share',
+   kw:'无法连接到打印机 检查打印机名 重试 共享名 地址',
+   cause:'地址或共享名写错，或 SMB 被拦（常同时出现 0x0000011b / 0x709）。',
+   steps:[
+     '在文件资源管理器地址栏输入 \\\\主机IP 回车，看能不能直接看到共享名。',
+     '看不到 → 主机没开共享或被防火墙拦；看得到但加不了 → 走方式 B。',
+     '共享名照抄主机「本机共享一览」，不要自己猜。'
+   ], goto:'client', label:'去 Windows 客户端'},
+  {code:'无错误码', title:'提示「打印处理器不存在」/ 打印时找不到打印处理器', where:'client', cat:'driver',
+   kw:'打印处理器 不存在 print processor 驱动 32位 64位',
+   cause:'驱动装了一半、装了不匹配的版本，或 32 位 / 64 位驱动混装。',
+   steps:[
+     '在 Windows 设置里删掉这台打印机，再重新添加一次。',
+     '到「驱动仓库」装厂商完整驱动包（或让 Windows 更新自动找），装完再添加。',
+     '还不行：换一个已装好的匹配驱动，用方式 B 添加。'
+   ], goto:'drivers', label:'去驱动仓库'}
+];
+var ERR_STATE = {cat:'all', q:''};
+
+function errSearchText(a){
+  var steps = (a.steps || []).map(function(s){ return typeof s === 'string' ? s : (s.t || ''); }).join(' ');
+  return [a.code, a.title, a.cause, a.kw || '', steps].join(' ').toLowerCase();
+}
+function renderErrCats(){
+  var box = $('#errCats'); if(!box) return;
+  box.innerHTML = ERR_CATS.map(function(c){
+    var n = c.k === 'all' ? ERROR_BOOK.length : ERROR_BOOK.filter(function(e){ return e.cat === c.k; }).length;
+    return '<button type="button" class="err-cat' + (ERR_STATE.cat === c.k ? ' active' : '') + '" data-err-cat="' + c.k + '">' + esc(c.t) + ' ' + n + '</button>';
+  }).join('');
+}
+function renderErrorBook(){
+  var box = $('#errorBook'); if(!box) return;
+  renderErrCats();
+  var q = ERR_STATE.q.trim().toLowerCase();
+  var terms = q.split(/\s+/).filter(Boolean);
+  var filtering = !!terms.length || ERR_STATE.cat !== 'all';
+  var list = [];
+  ERROR_BOOK.forEach(function(e, i){
+    if(ERR_STATE.cat !== 'all' && e.cat !== ERR_STATE.cat) return;
+    if(terms.length){
+      var hay = errSearchText(e);
+      for(var k = 0; k < terms.length; k++){ if(hay.indexOf(terms[k]) < 0) return; }
+    }
+    list.push({e:e, i:i});
+  });
+  var cnt = $('#errCount');
+  if(cnt){
+    cnt.innerHTML = filtering
+      ? ('找到 <b>' + list.length + '</b> 条（共 ' + ERROR_BOOK.length + ' 条）')
+      : ('共 <b>' + ERROR_BOOK.length + '</b> 条常见报错，点开看怎么做；也可以直接输入错误代码。');
+  }
+  if(!list.length){
+    box.innerHTML = '<div class="err-empty">没有找到和「' + esc(ERR_STATE.q) + '」相关的条目。<br>试试只输入代码里的数字（如 0011b、709、bcb），或者换个说法（如 拒绝访问、打不出、脱机、共享名、乱码）。</div>';
+    return;
+  }
+  box.innerHTML = list.map(function(pair){
+    var e = pair.e;
+    var w = ERR_WHERE[e.where] || ERR_WHERE.both;
+    var steps = (e.steps || []).map(function(s){
+      if(typeof s === 'string') return '<li>' + esc(s) + '</li>';
+      return '<li>' + esc(s.t) + (s.goto ? ' <button type="button" class="linkbtn" data-goto="' + esc(s.goto) + '">' + esc(s.label || '去处理') + ' →</button>' : '') + '</li>';
+    }).join('');
+    var actions = '';
+    if(e.local) actions += '<button type="button" class="btn btn-primary btn-sm" data-wizard-local="1">打开「一键找回打印机」 <span class="arr">→</span></button>';
+    if(e.goto) actions += '<button type="button" class="btn btn-ghost btn-sm" data-goto="' + esc(e.goto) + '">' + esc(e.label || '去处理') + ' <span class="arr">→</span></button>';
+    var codeCls = /^无/.test(e.code) ? 'code code-plain' : 'code';
+    return '<details class="cb"' + (filtering ? ' open' : '') + '>' +
+      '<summary><span class="' + codeCls + '">' + esc(e.code) + '</span><span class="cb-title">' + esc(e.title) + '</span><span class="cb-where ' + w.c + '">' + w.t + '</span></summary>' +
+      '<div class="cb-body"><p class="cb-cause"><b>原因：</b>' + esc(e.cause) + '</p>' +
+      '<ol>' + steps + '</ol>' +
+      (actions ? '<div class="cb-actions">' + actions + '</div>' : '') +
+      '</div></details>';
+  }).join('');
+}
+$('#errSearch').addEventListener('input', function(){ ERR_STATE.q = this.value || ''; renderErrorBook(); });
+$('#errCats').addEventListener('click', function(e){
+  var b = e.target.closest('[data-err-cat]'); if(!b) return;
+  ERR_STATE.cat = b.getAttribute('data-err-cat') || 'all';
+  renderErrorBook();
+});
+
+/* ------------------------------------------------------------------ 导航 */
+var CRUMB = {home:['OVERVIEW','总览体检'], probe:['NETWORK PROBE','连通探测'], host:['HOST REPAIR','主机端修复'], client:['WINDOWS CLIENT','Windows 客户端'], uos:['LINUX','Linux 连接卡'], errors:['ERROR BOOK','错误速查'], drivers:['DRIVER VAULT','驱动仓库'], kit:['USB KIT','应急包导出'], logs:['SESSION LOG','运行日志'], ledger:['SYSTEM CHANGES','修改记录']};
+function go(page){
+  if(!CRUMB[page]) page = 'home';
+  S.active = page;
+  $$('.page').forEach(function(p){ p.classList.toggle('active', p.id === 'page-' + page); });
+  $$('.nav-item').forEach(function(b){ b.classList.toggle('active', b.dataset.page === page); });
+  $('#crumbKicker').textContent = CRUMB[page][0];
+  $('#crumbTitle').textContent = CRUMB[page][1];
+  $('#content').scrollTop = 0;
+  if(page === 'host'){ loadPorts(); loadShares(); }
+  if(page === 'client' && !S.driversLoaded) loadDrivers();
+  if(page === 'errors') renderErrorBook();
+  if(page === 'drivers'){ loadVaultInstalled().then(loadDriverDir); }
+  if(page === 'logs'){ renderLogs(); loadLogs().then(renderLogs); }
+  if(page === 'ledger') loadLedger();
+  if(page === 'kit' && !$('#kitPath').value && S.status) $('#kitPath').value = (S.status.dirs || {}).kit || '';
+  if(page === 'home' && !S.overview) setTimeout(function(){ if(!S.overview) runOverview($('#btnOverview')); }, 60);
+}
+
+/* ------------------------------------------------------------------ 修改记录（v1.2 可查可还原） */
+var LEDGER_KIND = {firewall:'防火墙', compat:'兼容设置', share:'共享', printer:'打印机', port:'端口', lpd:'LPD 服务', driver:'驱动'};
+var LEDGER_RESTORABLE = {firewall:1, compat:1, share:1, printer:1, port:1};
+function loadLedger(){
+  var box = $('#ledgerList');
+  return api('ledger').then(function(r){
+    if(!r.ok){
+      box.innerHTML = '<div class="empty-state">读取修改记录失败：' + esc(r.error || r.message || '') + '</div>';
+      return;
+    }
+    var d = r.data || {};
+    $('#ledgerPath').textContent = d.path || '';
+    var items = d.items || [];
+    if(!items.length){
+      box.innerHTML = '<div class="empty-state">本程序还没有在系统里做过修改。用「主机共享」「添加打印机」「兼容修复」之后，会一条条记在这里，随时可以还原。</div>';
+      return;
+    }
+    box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>时间</th><th>类型</th><th>改了什么</th><th>说明</th><th></th></tr></thead><tbody>' + items.map(function(it){
+      var can = LEDGER_RESTORABLE[it.kind];
+      return '<tr><td class="mono small">' + esc(String(it.time || '').slice(5)) + '</td><td><span class="tag">' + esc(LEDGER_KIND[it.kind] || it.kind) + '</span></td><td><b>' + esc(it.title || '') +
+        '</b></td><td class="small muted">' + esc(it.detail || '') + '</td><td>' +
+        (can ? '<button type="button" class="btn btn-ghost btn-sm" data-restore-id="' + esc(it.id) + '">还原这项</button>' : '<span class="muted small">需在 Windows 里处理</span>') +
+        '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  });
+}
+function restoreLedger(body, btn){
+  var html = body.scope === 'safe'
+    ? '将撤销：<b>本工具添加的防火墙规则</b> 和 <b>本程序改过的共享兼容注册表</b>（按备份还原并重启打印服务）。<br><br>不会动：已添加的打印机、已共享的打印机、驱动。'
+    : '将撤销你选中的这一项修改（见下）。<br><br>撤销打印机/共享可能会让正在用这台打印机的同事断开，确认后再点。';
+  confirmBox({title:'还原本工具做过的修改', html: html, okText:'确认还原', danger:true}).then(function(ok){
+    if(!ok) return;
+    setBusy(btn, true, '正在还原…');
+    api('restore', body).then(function(r){
+      setBusy(btn, false);
+      var slot = $('#resLedger');
+      slot.innerHTML = resultHTML(r);
+      toast(r.ok ? '还原完成' : (r.message || '还原未全部成功'), r.ok ? 'ok' : 'err');
+      loadLedger();
+      refreshSilentOverview();
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ 全局事件委托 */
+document.addEventListener('click', function(e){
+  var t = e.target;
+  var nav = t.closest('.nav-item');
+  if(nav){ go(nav.dataset.page); return; }
+  var wh = t.closest('[data-wizard-host]');
+  if(wh){ wzOpenWizard(); wzGo('host'); return; }
+  var wl = t.closest('[data-wizard-local]');
+  if(wl){ wzOpenWizard(); wzOpenLocal(); return; }
+  var qs = t.closest('[data-quick-share]');
+  if(qs){ quickSharePrinter(qs); return; }
+  var qc = t.closest('[data-compat-quick]');
+  if(qc){ quickCompat(qc); return; }
+  var goEl = t.closest('[data-goto]');
+  if(goEl){ go(goEl.dataset.goto); return; }
+  var chip = t.closest('.chip[data-act="status"]');
+  if(chip){ loadStatus(true); return; }
+  var cp = t.closest('[data-copy]');
+  if(cp){ copyText(cp.dataset.copy); return; }
+  var op = t.closest('[data-open-dir]');
+  if(op){ openDir(op, {path: op.dataset.openDir}); return; }
+  var ins = t.closest('[data-install]');
+  if(ins){ installInf(ins, ins.dataset.install); return; }
+  var uz = t.closest('[data-unzip]');
+  if(uz){ vaultUnzip(uz, uz.dataset.unzip); return; }
+  var seg = t.closest('.seg-btn');
+  if(seg){
+    var box = seg.closest('.seg');
+    $$('.seg-btn', box).forEach(function(b){ b.classList.toggle('active', b === seg); });
+    if(box.id === 'portKind'){ $('#portQueueWrap').hidden = seg.dataset.kind !== 'lpr'; }
+    if(box.id === 'bKind'){
+      var isLpr = seg.dataset.kind === 'lpr';
+      $('#bQueueWrap').hidden = !isLpr;
+      $('#bPort').disabled = isLpr;
+      if(!isLpr) $('#bPort').value = $('#bPort').value || '9100';
+    }
+    return;
+  }
+});
+
+/* 表单联动 */
+$('#bIp').addEventListener('input', syncBName);
+$$('#portIp, #bIp, #probeHost, #uIp').forEach(function(el){
+  if(!el) return;
+  el.addEventListener('keydown', function(e){
+    if(e.key !== 'Enter') return;
+    if(el.id === 'portIp') $('#btnCreatePort').click();
+    if(el.id === 'bIp') $('#btnAddIp').click();
+    if(el.id === 'probeHost') $('#btnProbe').click();
+    if(el.id === 'uIp') $('#uShare').focus();
+  });
+});
+$$('#aHost, #aShare').forEach(function(el){
+  if(!el) return;
+  el.addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#btnAddShare').click(); });
+});
+$('#uShare').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#btnBuildUos').click(); });
+
+/* 按钮绑定 */
+$('#btnOverview').addEventListener('click', function(){ runOverview(this); });
+$('#btnClearQueue').addEventListener('click', function(){ clearQueue(this); });
+$('#btnCreatePort').addEventListener('click', function(){ createPort(this); });
+$('#btnCompat').addEventListener('click', function(){ applyCompat(this); });
+$('#btnLpd').addEventListener('click', function(){
+  var btn = this;
+  confirmBox({
+    title:'启用 LPD 打印服务',
+    html:'将启用 Windows 可选功能 <code>Print-Services-For-Unix</code>（以及系统里存在的 LPR 相关功能）。<br><br>耗时约 30-60 秒，期间不要关闭页面。Linux（UOS / 麒麟 / Deepin / Ubuntu）走 <code>lpd://主机IP/共享名</code> 必须启用它。',
+    okText:'开始启用', danger:false
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在启用，约 30-60 秒…', function(){
+      return api('enable_lpd').then(function(r){
+        $('#resSys').innerHTML = resultHTML(r);
+        if(r.ok) toast('LPD 服务已处理完成', 'ok');
+        refreshSilentOverview();
+      });
+    });
+  });
+});
+$('#btnFw').addEventListener('click', function(){
+  var btn = this;
+  act(btn, '正在写入防火墙规则…', function(){
+    return api('firewall').then(function(r){
+      $('#resSys').innerHTML = resultHTML(r);
+      if(r.ok) toast('防火墙已放行', 'ok');
+      refreshSilentOverview();
+    });
+  });
+});
+$('#btnAuto').addEventListener('click', function(){
+  var btn = this;
+  act(btn, '正在设置…', function(){
+    return api('spooler_auto').then(function(r){
+      $('#resSys').innerHTML = resultHTML(r);
+      if(r.ok) toast('打印服务已设为自动启动', 'ok');
+      loadStatus(false);
+    });
+  });
+});
+$('#btnRefreshShares').addEventListener('click', function(){ var b = this; setBusy(b, true, '刷新中…'); loadShares().then(function(){ setBusy(b, false); toast('共享列表已刷新', 'ok'); }); });
+$('#btnAddShare').addEventListener('click', function(){ addShare(this); });
+$('#btnTest445').addEventListener('click', function(){ test445(this); });
+$('#btnCred').addEventListener('click', function(){ setCred(this, 'add'); });
+$('#btnCredDel').addEventListener('click', function(){ setCred(this, 'delete'); });
+$('#btnAddIp').addEventListener('click', function(){ addIp(this); });
+$('#btnProbe').addEventListener('click', function(){ runProbe(this); });
+$('#btnBuildUos').addEventListener('click', function(){ buildUos(this); });
+$('#btnExportKit').addEventListener('click', function(){ exportKit(this); });
+$('#btnKitDefault').addEventListener('click', function(){ $('#kitPath').value = (S.status && S.status.dirs && S.status.dirs.kit) || ''; toast('已恢复默认导出路径', 'ok'); });
+$('#btnDriversOpen').addEventListener('click', function(){ openDir(this, {which:'drivers'}); });
+$('#btnDriversScan').addEventListener('click', function(){ var b = this; setBusy(b, true, '扫描中…'); loadDriverDir().then(function(){ setBusy(b, false); toast('驱动仓库已重新扫描', 'ok'); }); });
+$('#btnVaultUpdate').addEventListener('click', function(){ vaultUpdate(this); });
+$('#btnLogsRefresh').addEventListener('click', function(){ var b = this; setBusy(b, true, '刷新中…'); loadLogs().then(function(){ setBusy(b, false); renderLogs(); toast('日志已刷新', 'ok'); }); });
+$('#btnLogsCopy').addEventListener('click', function(){ copyText($('#logPath').textContent); });
+$('#btnLogsOpen').addEventListener('click', function(){ openDir(this, {which:'logs'}); });
+
+/* 动态生成的 UOS 卡按钮（事件委托） */
+document.addEventListener('click', function(e){
+  if(e.target && e.target.id === 'btnSaveUos'){ saveUos(e.target); }
+  if(e.target && e.target.id === 'btnCopyUos'){ if(S.uosText) copyText(S.uosText); else toast('先生成连接卡', 'warn'); }
+});
+
+/* 退出 */
+function exitApp(){
+  confirmBox({title:'退出打印急救箱', text:'退出后本地服务会关闭，这个页面随即失效。需要再次使用时重新双击 exe 即可。', okText:'退出', danger:true}).then(function(ok){
+    if(!ok) return;
+    S.exited = true;
+    api('exit').then(function(){
+      var d = document.createElement('div');
+      d.className = 'bye';
+      d.innerHTML = '<div><div class="seal">印</div><h2>打印急救箱已退出</h2><p>可以关闭这个标签页了。下次直接双击 exe 重新打开。</p></div>';
+      document.body.appendChild(d);
+    });
+  });
+}
+$('#btnExit').addEventListener('click', exitApp);
+
+/* 全局未捕获错误记进日志，方便复盘 */
+window.addEventListener('error', function(e){ logClient('界面脚本错误：' + (e.message || '') + ' @' + (e.lineno || ''), 'err'); });
+
+
+/* ================================================================== 傻瓜向导 */
+var WZ = {
+  page: 'home',
+  host: { printers: [], selected: 0, touchedShare: false, loaded: false, running: false },
+  client: { host: '', ports: {}, shares: [], mode: 'host', drivers: null, busy: false, lastShare: '' },
+  fix: { running: false },
+  local: { running: false },
+  home: null, detectedAt: 0, detecting: false
+};
+
+function wzGo(page){
+  WZ.page = page;
+  $$('.wz-page').forEach(function(p){ p.classList.toggle('active', p.id === 'wz-' + page); });
+  try{ window.scrollTo(0, 0); }catch(e){}
+  if(page === 'home') wzDetectHome(true);
+  if(page === 'host') wzHostLoad(false);
+  if(page === 'client'){
+    if(!$('#wzClientMain').innerHTML) wzClientHostStep();
+  }
+  if(page === 'fix') wzFixLoad();
+}
+
+function wzOpenPro(page){
+  document.body.classList.remove('wiz-on');
+  go(page || 'home');
+  try{ window.scrollTo(0, 0); }catch(e){}
+}
+function wzOpenWizard(){
+  document.body.classList.add('wiz-on');
+  wzGo('home');
+}
+
+function wzWithStatus(cb){
+  if(S.status){ cb(S.status); return; }
+  loadStatus(false).then(function(){ cb(S.status || {}); });
+}
+
+function wzNote(text){ return '<div class="wz-note">' + text + '</div>'; }
+
+/* ---------------- 首页自动检测与一键修复本机打印机（S1） ---------------- */
+function wzDetectHome(force){
+  if(WZ.detecting) return;
+  if(!force && WZ.detectedAt && (Date.now() - WZ.detectedAt) < 4000) return;
+  WZ.detecting = true;
+  var sb = $('#wzHomeState');
+  if(sb && (!WZ.home || force)){
+    sb.className = 'wz-statebar';
+    sb.textContent = '正在自动检查这台电脑的打印机…';
+  }
+  api('detect').then(function(r){
+    WZ.detecting = false;
+    if(!r.ok){
+      if(sb){
+        sb.className = 'wz-statebar bad';
+        sb.innerHTML = '<b>自动检查没成功：</b>' + esc(r.error || r.message || '') + '。可以点下面第 1 个按钮再查一次。';
+      }
+      return;
+    }
+    WZ.home = r.data;
+    WZ.detectedAt = Date.now();
+    wzRenderHome(r.data);
+  }).catch(function(){ WZ.detecting = false; });
+}
+
+function wzRenderHome(d){
+  var issue = d.issue || {};
+  var sb = $('#wzHomeState');
+  if(sb){
+    var cls = issue.code === 'ok' ? 'ok' : (issue.severity === 'err' ? 'bad' : 'warn');
+    var txt;
+    if(issue.code === 'ok'){
+      txt = '<b>✓ 自动检查结果：</b>' + esc(issue.title || '打印机正常') + (issue.homeHint ? '。' + esc(issue.homeHint) : '');
+    } else {
+      txt = '<b>自动检查结果：</b>' + esc(issue.title || '打印机有问题') + (issue.detail ? '。' + esc(issue.detail) : '');
+    }
+    if(d.admin === false){
+      txt += '<br><span style="color:var(--red-ink)">⚠ 现在不是管理员权限，按钮可能修不了。请点右上角「退出程序」，重新双击打开，在弹窗里点「是」。</span>';
+    }
+    sb.className = 'wz-statebar ' + cls;
+    sb.innerHTML = txt;
+  }
+  var t = $('#wzHomePrimaryTitle'), hnt = $('#wzHomePrimaryHint');
+  if(t) t.textContent = issue.homeTitle || '我插着打印机，但打印时找不到它';
+  if(hnt){
+    hnt.textContent = (issue.code === 'ok' && !issue.homeHint)
+      ? '点这里打一张测试页确认，或者再检查一次'
+      : (issue.homeHint || '点这里，程序帮你检查并修复');
+  }
+  var hostHint = $('#wzHomeHostHint');
+  if(hostHint){
+    var real = d.printers || [];
+    if(d.shared && d.shared.length){
+      hostHint.textContent = '正在共享：' + d.shared[0].share + ' · 点这里复制地址发给同事';
+    } else if(real.length){
+      hostHint.textContent = '点这里，一键共享给同事的电脑';
+    } else {
+      hostHint.textContent = '这台电脑现在没有可用打印机，先点上面第 1 项把它找回来';
+    }
+  }
+}
+
+function wzOpenLocal(){
+  wzGo('local');
+  wzLocalRun();
+}
+
+function wzLocalSetBusy(on){
+  var btn = $('#wzLocalGo');
+  if(!btn) return;
+  btn.disabled = on;
+  btn.innerHTML = on ? '<span class="wz-spin"></span>正在检查…' : '再检查一次 →';
+}
+
+function wzLocalRun(){
+  if(WZ.local.running) return;
+  WZ.local.running = true;
+  wzLocalSetBusy(true);
+  var res = $('#wzLocalResult'), steps = $('#wzLocalSteps'), state = $('#wzLocalState'), acts = $('#wzLocalActions');
+  res.innerHTML = '';
+  steps.hidden = true;
+  steps.innerHTML = '';
+  state.hidden = false;
+  state.innerHTML = '<span class="wz-spin"></span>正在检查这台电脑的打印机…';
+  if(acts) acts.hidden = true;
+  api('local_fix').then(function(r){
+    WZ.local.running = false;
+    wzLocalSetBusy(false);
+    wzLocalRender(r);
+    WZ.detectedAt = 0;
+    wzDetectHome(true);
+  });
+}
+
+function wzLocalRender(r){
+  var d = r.data || {};
+  var outcome = d.outcome || '';
+  var stepsEl = $('#wzLocalSteps');
+  var res = $('#wzLocalResult');
+  var state = $('#wzLocalState');
+  var acts = $('#wzLocalActions');
+  state.hidden = true;
+  if(d.admin === false){
+    stepsEl.hidden = true;
+    if(acts) acts.hidden = true;
+    res.innerHTML = '<div class="wz-done bad"><h3>需要管理员权限</h3><p>请点右上角「退出程序」，重新双击打开，在 Windows 弹窗里点「是」，再回来试一次。</p></div>';
+    return;
+  }
+  var steps = d.steps || [];
+  if(steps.length){
+    stepsEl.hidden = false;
+    stepsEl.innerHTML = steps.map(function(st){
+      return '<li class="' + (st.ok ? 'ok' : 'bad') + '"><span class="st-mark">' + (st.ok ? '✓' : '✕') + '</span><span><b>' +
+        esc(st.title) + '</b><p>' + esc(st.ok ? (st.message || '完成') : (st.error || st.message || '没有成功')) + '</p></span></li>';
+    }).join('');
+  } else {
+    stepsEl.hidden = true;
+  }
+
+  var printers = (d.printers || []).filter(function(pr){ return !isVirtualPrinter(pr); });
+  if(outcome === 'ok'){
+    if(acts) acts.hidden = true;
+    var ok = '<div class="wz-done"><h3>✓ ' + esc(r.message || '修好了') + '</h3>' +
+      '<p>现在在文档里按 <b>Ctrl + P</b>，选这台打印机就能打印。</p>';
+    if(printers.length){
+      ok += '<div class="wz-actions">' + printers.map(function(pr){
+        return '<button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(pr.name) + '">打印一张测试页 →</button>';
+      }).join('') + '</div><div class="wz-tiny" id="wzDoneMsg" style="margin-top:8px"></div>';
+    }
+    ok += '</div>';
+    res.innerHTML = ok;
+    return;
+  }
+  if(acts) acts.hidden = false;
+
+  var h = '<div class="wz-done bad"><h3>' + esc(r.message || '还没修好') + '</h3>';
+  if(outcome === 'no_driver' || outcome === 'restart'){
+    var devName = (d.device && d.device.name) || '';
+    h += '<p>电脑已经认出了' + (devName ? '「' + esc(devName) + '」' : '这台打印机') + '，只差让 Windows 认识它的驱动。</p>';
+    if(outcome === 'no_driver'){
+      h += '<p>点下面的按钮，程序会自动去 Windows 更新里找这台打印机的驱动并装好，不用你查型号。</p>';
+      h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="driver-update">一键找驱动（自动，最多 3 分钟）→</button></div>';
+      h += '<div class="wz-tiny" id="wzDriverMsg" style="margin-top:10px"></div>';
+    } else {
+      h += '<p>驱动已经装好了，重启一次电脑（开始菜单 → 电源 → 重启），再打开本程序点第 1 个按钮检查一次。</p>';
+    }
+  } else if(outcome === 'no_device'){
+    h += '<p>电脑没有发现打印机设备。按顺序检查，每做完一步点「再检查一次」：</p>' +
+      '<ol><li>打印机电源开了吗？指示灯亮不亮？</li><li>USB 线两头都插紧了吗？换一个 USB 口再试。</li><li>线看起来松了、破了，就换一根 USB 线。</li></ol>';
+  } else if(outcome === 'printer_status'){
+    var stTxt = issue.statusText || '';
+    h += '<p>打印机显示「' + esc(stTxt) + '」，这是打印机自己的状态，不是电脑的问题：</p>' +
+      '<ol><li>「Offline」：打印机没开、在休眠，或者线松了。重新开关一次打印机，等 10 秒再点「再检查一次」。</li>' +
+      '<li>「PaperJam / PaperOut」：打开打印机看看是不是卡纸或没纸。</li>' +
+      '<li>「Paused」：重新开关一次打印机；还不行就到 Windows 的打印机设置里恢复。</li></ol>';
+  } else if(outcome === 'device_error'){
+    h += '<p>设备状态异常：' + esc(issue.detail || '') + '。点「再检查一次」再试一次；还不行就把下面的诊断卡复制发给懂电脑的人。</p>';
+  } else if(outcome === 'service' || outcome === 'queue' || outcome === 'disabled' || outcome === 'no_queue'){
+    h += '<p>' + esc(issue.detail || issue.title || '') + '。点「再检查一次」再试一次；还不行就把诊断卡复制发给懂电脑的人。</p>';
+  } else {
+    h += '<p>' + esc(issue.detail || issue.title || r.message || '') + '</p>';
+  }
+  h += '<div class="wz-actions">' +
+    '<button type="button" class="wz-btn ghost" data-wz-act="diag-copy">复制诊断卡发给同事</button>' +
+    '<button type="button" class="wz-btn ghost" data-wz-act="open-settings">打开 Windows 打印机设置</button>' +
+    '</div></div>';
+  res.innerHTML = h;
+}
+
+function wzDriverUpdate(btn){
+  if(btn && btn.disabled) return;
+  var old = btn ? btn.innerHTML : '';
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="wz-spin"></span>正在让 Windows 更新找驱动，最多 3 分钟…'; }
+  var msg = $('#wzDriverMsg');
+  if(msg) msg.innerHTML = '';
+  api('driver_update', {}).then(function(r){
+    if(btn){ btn.disabled = false; btn.innerHTML = old; }
+    if(r.ok){
+      if(msg) msg.innerHTML = '<b>✓ 驱动已经装好了，正在重新检查…</b>';
+      wzLocalRun();
+      return;
+    }
+    if(msg) msg.innerHTML = '<span style="color:var(--red-ink)">' + esc(r.error || r.message || '没找到驱动') +
+      '</span>。把下面的诊断卡复制发给懂电脑的同事，或让卖打印机的帮你装一次驱动。';
+    toast(r.message || '没找到驱动', 'err');
+  });
+}
+
+function wzDiagCopy(){
+  api('diag_card').then(function(r){
+    if(r.ok && r.data && r.data.text){
+      copyText(r.data.text);
+      toast('诊断卡已复制，粘贴发给懂电脑的人就行', 'ok');
+    } else {
+      toast(r.error || '生成诊断卡失败', 'err');
+    }
+  });
+}
+
+function wzOpenSettings(){
+  api('open_settings').then(function(r){ if(!r.ok) toast(r.error || '打不开 Windows 设置', 'err'); });
+}
+
+/* ---------------- 主机端 ---------------- */
+function wzHostLoad(force){
+  var H = WZ.host;
+  if(H.loaded && !force) return;
+  H.loaded = true;
+  var box = $('#wzHostPrinters');
+  box.innerHTML = '<p class="wz-small">正在读取本机打印机…</p>';
+  $('#wzHostWarn').innerHTML = '';
+  wzWithStatus(function(st){
+    if(st.admin === false){
+      $('#wzHostWarn').innerHTML = wzNote('⚠ 现在不是管理员权限，下面的配置会做不了。请点右上角「退出程序」，再重新双击打开，在系统弹窗里点「是」。');
+    }
+  });
+  api('printers').then(function(r){
+    var items = wzRealPrinters((r.ok && r.data && r.data.items) || []);
+    H.printers = items;
+    H.selected = 0;
+    H.touchedShare = false;
+    if(!items.length){
+      box.innerHTML = '';
+      $('#wzHostGo').disabled = true;
+      $('#wzHostShareField').hidden = true;
+      $('#wzHostResult').innerHTML = '<div class="wz-done bad" style="margin-top:0"><h3>这台电脑上还没有可用打印机</h3><p>先回到首页点第 1 个按钮，把打印机找回来；再回来共享给同事。</p></div>';
+      return;
+    }
+    $('#wzHostShareField').hidden = false;
+    wzHostRenderPrinters();
+    wzHostSync();
+  }).catch(function(){
+    box.innerHTML = '<p class="wz-small">读取本机打印机失败，请返回再进一次。</p>';
+    H.loaded = false;
+  });
+}
+
+function wzHostRenderPrinters(){
+  var H = WZ.host;
+  $('#wzHostPrinters').innerHTML = H.printers.map(function(p, i){
+    var active = i === H.selected;
+    var tag = p.shared ? '<small>已共享：' + esc(p.shareName || '') + '</small>' : '';
+    return '<button type="button" class="wz-pick' + (active ? ' active' : '') + '" data-wz-act="pick-printer" data-idx="' + i +
+      '"><span>' + esc(p.name) + '</span><span class="pm">' + tag + '<span class="arr">' + (active ? '已选中 ✓' : '选这台') + '</span></span></button>';
+  }).join('');
+  $('#wzHostGo').disabled = false;
+}
+
+function wzHostSync(){
+  var H = WZ.host;
+  var p = H.printers[H.selected];
+  if(!p) return;
+  var guess = String(p.shareName || '').trim();
+  if(!guess || /[^\x20-\x7e]/.test(guess)) guess = wzGuessShare(p.name);
+  var inp = $('#wzHostShare');
+  if(inp && !H.touchedShare) inp.value = guess;
+}
+
+function wzHostExpected(){
+  var list = [];
+  if($('#wzHostShare').value.trim()) list.push({key:'share', title:'共享打印机'});
+  if($('#wzHostCompat').checked) list.push({key:'compat', title:'兼容设置（改前自动备份注册表）'});
+  list.push({key:'lpd', title:'启用 LPD 服务（Linux / 旧系统要用）'});
+  list.push({key:'firewall', title:'防火墙放行打印端口'});
+  list.push({key:'restart', title:'重启打印服务'});
+  return list;
+}
+
+function wzRenderHostSteps(steps, expected){
+  var ul = $('#wzHostSteps');
+  ul.hidden = false;
+  var map = {};
+  (steps || []).forEach(function(s){ map[s.key] = s; });
+  ul.innerHTML = expected.map(function(meta, idx){
+    var s = map[meta.key];
+    var cls = '', mark = String(idx + 1), detail = '';
+    if(s){
+      if(s.ok){ cls = 'ok'; mark = '✓'; detail = s.message || '已完成'; }
+      else { cls = 'bad'; mark = '✕'; detail = s.error || s.message || '没有成功'; }
+    }
+    return '<li class="' + cls + '"><span class="st-mark">' + mark + '</span><span><b>' + esc(meta.title) + '</b>' + (detail ? '<p>' + esc(detail) + '</p>' : '') + '</span></li>';
+  }).join('');
+}
+
+function wzHostGo(){
+  var H = WZ.host;
+  if(H.running) return;
+  var p = H.printers[H.selected];
+  var res = $('#wzHostResult');
+  if(!p){ toast('请先选择一台打印机', 'warn'); return; }
+  var share = $('#wzHostShare').value.trim();
+  var err = '';
+  if(!share) err = '请先填写共享名，例如 HP1020。';
+  else if(/[^A-Za-z0-9._-]/.test(share)) err = '共享名只能用英文字母、数字、点、下划线、短横线，不能有空格或中文。建议直接写 HP1020。';
+  else if(share.length > 20) err = '共享名短一点（20 个字符以内），方便对方输入。';
+  if(err){ res.innerHTML = '<div class="wz-done bad"><h3>差一点</h3><p>' + esc(err) + '</p></div>'; return; }
+
+  var expected = wzHostExpected();
+  var btn = $('#wzHostGo');
+  H.running = true;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="wz-spin"></span>正在配置，最多约 1 分钟，请别关窗口…';
+  res.innerHTML = '';
+  wzRenderHostSteps([], expected);
+
+  api('host_prepare', {printer: p.name, share: share, compat: $('#wzHostCompat').checked}).then(function(r){
+    H.running = false;
+    btn.disabled = false;
+    btn.innerHTML = '再配置一次 <span class="arr">→</span>';
+    var data = r.data || {};
+    wzRenderHostSteps(data.steps || [], expected);
+    wzHostResult(r, data, share);
+    loadStatus(false);
+    refreshSilentOverview();
+  });
+}
+
+function wzHostResult(r, data, share){
+  var res = $('#wzHostResult');
+  if(r.ok){
+    var ips = data.ips || [];
+    var steps = data.steps || [];
+    var warns = steps.filter(function(s){ return !s.ok; });
+    var msg = '我这边打印机共享好了。地址：' + (ips[0] || '（看本机网络设置）') + '，共享名：' + share;
+    var h = '<div class="wz-done">';
+    h += '<h3>✓ 这台电脑已经配置好了</h3>';
+    h += '<p>现在让对方的电脑也打开这个程序，点<b>第 3 个大按钮「连其他电脑的打印机」</b>，把下面这个地址填进去就行。</p>';
+    h += '<p style="font-size:13px;color:var(--muted);margin-bottom:4px">这台电脑的地址（点一下复制，发微信给对方）：</p>';
+    if(ips.length){
+      h += '<div class="wz-chips">' + ips.map(function(ip){ return '<button type="button" class="wz-chip" data-wz-copy="' + esc(ip) + '">' + esc(ip) + '<small>点一下复制</small></button>'; }).join('') + '</div>';
+    }
+    h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-copy="' + esc(msg) + '">复制这段话发给对方</button></div>';
+    if(warns.length){
+      h += '<hr class="wz-hr"><p style="margin-bottom:6px"><b>有 ' + warns.length + ' 项没成功（可能影响特殊场景）：</b></p>';
+      h += '<ul style="margin:0 0 0 18px;padding:0;font-size:12.8px;line-height:1.85;color:#8A2A19">' + warns.map(function(s){ return '<li>' + esc(s.title) + '：' + esc(s.error || s.message || '未成功') + '</li>'; }).join('') + '</ul>';
+    }
+    h += '<p class="wz-small" style="margin-top:12px;color:var(--ink-2)">对方要是还连不上，就让对方把屏幕上的提示发给你；也可以点右上角「退出程序」再重新打开，自己点第 3 个按钮试连一次，看报什么错。</p>';
+    h += '</div>';
+    res.innerHTML = h;
+  } else {
+    var h2 = '<div class="wz-done bad"><h3>没配置成功</h3>';
+    if(data.admin === false){
+      h2 += '<p>这个程序需要管理员权限才能改设置。请点右上角「退出程序」，重新双击打开，在系统弹窗里点<b>「是」</b>，再来点一次。</p>';
+    } else {
+      h2 += '<p>' + esc(r.message || '配置失败') + '</p>';
+      if(r.error) h2 += '<p class="wz-tech">' + esc(r.error) + '</p>';
+      h2 += '<p>可以点「再配置一次」重试；要是还不行，进专业模式 → 主机端修复逐项处理。</p>';
+    }
+    h2 += '<div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="pro-host">打开专业模式</button></div></div>';
+    res.innerHTML = h2;
+  }
+}
+
+/* ---------------- 修复 ---------------- */
+function wzFixLoad(){
+  wzWithStatus(function(st){
+    if(st.admin === false){
+      $('#wzFixWarn').innerHTML = wzNote('⚠ 现在不是管理员权限，一键修复会失败。请点右上角「退出程序」，重新双击打开，在弹窗里点「是」。');
+    } else {
+      $('#wzFixWarn').innerHTML = '';
+    }
+    var q = Number(st.queue || 0);
+    var sp = (st.spooler || {}).status || '';
+    var parts = [];
+    if(sp === 'Running') parts.push('打印服务正在运行');
+    else if(sp === 'Missing') parts.push('打印服务不见了');
+    else parts.push('打印服务没在运行');
+    if(q > 0) parts.push('队列里卡着 <b style="color:var(--red)">' + q + ' 个任务</b>');
+    else parts.push('队列里没有卡住的任务');
+    $('#wzFixState').innerHTML = '这台电脑现在：' + parts.join('，') + '。';
+  });
+  api('printers').then(function(r){
+    var items = wzRealPrinters((r.ok && r.data && r.data.items) || []);
+    var box = $('#wzFixPrinters');
+    if(!items.length){
+      box.innerHTML = '<p class="wz-tiny">这台电脑还没有能出纸的打印机；修好后记得先添加打印机。</p>';
+      $('#wzFixTestCard').hidden = false;
+      return;
+    }
+    box.innerHTML = items.map(function(p){
+      return '<button type="button" class="wz-pick" data-wz-act="test-page" data-name="' + esc(p.name) + '"><span>' + esc(p.name) + '</span><span class="pm">' + (p.shared ? '<small>共享：' + esc(p.shareName || '') + '</small>' : '') + '<span class="arr">打印测试页 →</span></span></button>';
+    }).join('');
+    $('#wzFixTestCard').hidden = false;
+  });
+}
+
+function wzFixGo(){
+  if(WZ.fix.running) return;
+  WZ.fix.running = true;
+  var btn = $('#wzFixGo');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="wz-spin"></span>正在修复，约 10 秒…';
+  api('clear_queue').then(function(r){
+    WZ.fix.running = false;
+    btn.disabled = false;
+    btn.innerHTML = '再来一次：清空队列 + 重启打印服务 <span class="arr">→</span>';
+    var res = $('#wzFixResult');
+    if(r.ok){
+      var removed = Number((r.data || {}).removed || 0);
+      var h = '<div class="wz-done"><h3>✓ 修好了</h3>';
+      h += '<p>' + (removed > 0 ? '已经清掉 ' + removed + ' 个卡住的任务' : '队列里本来没有卡住的任务') + '，打印服务也重新启动了。现在回到刚才的文档，再点一次「打印」试试。</p>';
+      h += '<p class="wz-small">还打不出纸？先在下面打一张测试页：能出纸说明是刚才那个文档的问题；打不出纸就把打印机电源关掉等 10 秒再开。</p>';
+      h += '</div>';
+      res.innerHTML = h;
+    } else {
+      res.innerHTML = '<div class="wz-done bad"><h3>没能修复</h3><p>' + esc(r.error || r.message || '系统拒绝了操作') + '</p><p>如果提示权限问题：点右上角「退出程序」，重新双击打开并在弹窗里点「是」。</p></div>';
+    }
+    loadStatus(false);
+    wzFixLoad();
+  });
+}
+
+/* ---------------- 客户端 ---------------- */
+function wzClientMainHTML(html){
+  $('#wzClientMain').innerHTML = html;
+  try{ window.scrollTo(0, 0); }catch(e){}
+}
+
+function wzClientHostStep(){
+  var C = WZ.client;
+  C.mode = 'host';
+  C.busy = false;
+  C.directDriver = '';
+  wzClientMainHTML(
+    '<h2 class="wz-h">连其他电脑的打印机</h2>' +
+    '<p class="wz-sub">程序会自动在这个网络里找开着共享的电脑，找到就点一下连上；不用打字。</p>' +
+    '<div class="wz-card">' +
+      '<button type="button" class="wz-big" id="wzClientFind">找一找网络里的打印机 <span class="arr">→</span></button>' +
+      '<div id="wzClientFound" style="margin-top:14px"></div>' +
+      '<details class="wz-manual" id="wzClientManualFold">' +
+        '<summary>知道对方电脑的地址？点这里手动填</summary>' +
+        '<div style="margin-top:10px">' +
+          '<label class="wz-field"><span>对方电脑的地址（IP）</span><input id="wzClientIp" placeholder="例如 192.168.1.10" autocomplete="off" spellcheck="false" value="' + esc(C.host || '') + '"></label>' +
+          '<button type="button" class="wz-btn" id="wzClientNext">按这个地址连接 →</button>' +
+        '</div>' +
+      '</details>' +
+      '<p class="wz-small">不知道对方地址也没关系，点上面的「找一找」就行。两台电脑要连同一个 Wi-Fi 或同一个路由器。</p>' +
+    '</div>'
+  );
+  var findBtn = $('#wzClientFind');
+  if(findBtn) findBtn.addEventListener('click', wzClientFind);
+  var nextBtn = $('#wzClientNext');
+  if(nextBtn) nextBtn.addEventListener('click', function(){ wzClientNext(); });
+  var ipEl = $('#wzClientIp');
+  if(ipEl) ipEl.addEventListener('keydown', function(e){ if(e.key === 'Enter') wzClientNext(); });
+  wzClientFind();
+}
+
+function wzClientFind(){
+  var box = $('#wzClientFound');
+  var btn = $('#wzClientFind');
+  if(!box) return;
+  if(btn){
+    btn.disabled = true;
+    btn.innerHTML = '<span class="wz-spin"></span>正在找这个网络里的打印机，约 5 秒…';
+  }
+  box.innerHTML = '<p class="wz-small"><span class="wz-spin"></span>正在扫描同一个网络里的电脑…</p>';
+  api('discover').then(function(r){
+    if(btn){ btn.disabled = false; btn.innerHTML = '再找一次 <span class="arr">→</span>'; }
+    if(!r.ok){
+      box.innerHTML = '<div class="wz-done bad"><h3>没扫成</h3><p>' + esc(r.error || r.message || '扫描失败') + '</p></div>';
+      return;
+    }
+    var items = ((r.data || {}).items) || [];
+    if(!items.length){
+      box.innerHTML = '<div class="wz-done bad"><h3>这个网络里没找到</h3><p>可能是：① 对方电脑没开机或休眠了；② 两台电脑没连同一个网络；③ 对方还没把打印机共享出来。<br>让对方在电脑上打开本程序点第 2 个大按钮，再回来点「再找一次」。</p></div>';
+      return;
+    }
+    if(items.length === 1){
+      box.innerHTML = '<p class="wz-small"><span class="wz-spin"></span>只找到一台电脑（' + esc(items[0].ip) + '），正在自动连接…</p>';
+      var ipEl = $('#wzClientIp');
+      if(ipEl) ipEl.value = items[0].ip;
+      wzClientNext(items[0].ip);
+      return;
+    }
+    box.innerHTML = '<p class="wz-small" style="margin-bottom:8px"><b>找到这些电脑，点一下就是对方：</b></p><div class="wz-list">' + items.map(function(it){
+      var tags = [];
+      if(it.ports.indexOf(445) >= 0) tags.push('共享 ✓');
+      if(it.ports.indexOf(9100) >= 0) tags.push('直连 ✓');
+      return '<button type="button" class="wz-pick" data-wz-act="pick-host" data-ip="' + esc(it.ip) + '"><span class="mono">' + esc(it.ip) + '</span><span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + '<span class="arr">选它 →</span></span></button>';
+    }).join('') + '</div>';
+  });
+}
+
+function wzClientNext(hostArg){
+  var host;
+  if(typeof hostArg === 'string'){ host = hostArg; }
+  else {
+    var el = $('#wzClientIp');
+    host = el ? String(el.value || '') : '';
+  }
+  host = host.trim().replace(/^\\\\/, '').replace(/\\+$/, '').replace(/^\\+/, '');
+  if(!host){
+    var fold = $('#wzClientManualFold');
+    if(fold) fold.open = true;
+    var ipEl = $('#wzClientIp');
+    if(ipEl) ipEl.focus();
+    toast('先点上面的大按钮自动找，或者在这里填对方电脑的地址', 'warn');
+    return;
+  }
+  if(!/^[A-Za-z0-9][A-Za-z0-9.\-]{0,62}$/.test(host)){
+    toast('地址格式不对：只填 IP 或电脑名，例如 192.168.1.10', 'err');
+    return;
+  }
+  var C = WZ.client;
+  C.host = host; C.ports = {}; C.shares = []; C.busy = false; C.directDriver = '';
+  wzClientMainHTML('<h2 class="wz-h">正在检查对方电脑…</h2><p class="wz-sub"><span class="wz-spin"></span>正在连接 ' + esc(host) + '，看它能从哪条路连上…</p>');
+  api('probe', {host: host}).then(function(r){
+    if(!r.ok){
+      wzClientMainHTML('<div class="wz-card" style="border-left:4px solid var(--red)"><h2 class="wz-h" style="font-size:24px">地址好像不对</h2><p class="wz-sub">' + esc(r.error || r.message || '') + '</p><div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button></div></div>');
+      return;
+    }
+    var ports = {};
+    (((r.data || {}).ports) || []).forEach(function(p){ if(p.open) ports[p.port] = true; });
+    C.ports = ports;
+    wzClientDecide();
+  });
+}
+
+function wzClientDecide(){
+  var C = WZ.client;
+  if(C.ports[445]){ wzClientShareStep(); return; }
+  if(C.ports[9100]){ wzClientDirectStep('对方电脑开着直接打印口（9100），可以绕过共享直接连。'); return; }
+  wzClientNotFound();
+}
+
+function wzClientShareStep(){
+  var C = WZ.client;
+  C.mode = 'share';
+  wzClientMainHTML(
+    '<h2 class="wz-h">找到对方电脑了 <em>✓</em></h2>' +
+    '<p class="wz-sub">地址 <b class="mono">' + esc(C.host) + '</b> 的共享通道是通的。下面列出对方共享的打印机，点一下就连上。</p>' +
+    '<div class="wz-card" id="wzShareCard"><p class="wz-small" id="wzShareLoading"><span class="wz-spin"></span>正在读取共享列表…</p></div>'
+  );
+  api('remote_shares', {host: C.host}).then(function(r){
+    var items = ((r.data || {}).items) || [];
+    C.shares = items;
+    var h = '';
+    if(items.length){
+      h += '<p class="wz-small" style="margin-top:0;margin-bottom:8px"><b>点一下要连接的那台打印机：</b></p>';
+      h += '<div class="wz-list">' + items.map(function(s){
+        return '<button type="button" class="wz-pick" data-wz-act="connect-share" data-share="' + esc(s) + '"><span>' + esc(s) + '</span><span class="pm"><span class="arr">连接它 →</span></span></button>';
+      }).join('') + '</div>';
+      h += '<p class="wz-tiny">如果这里没有你要的那台打印机，说明对方还没把打印机共享出来：让对方打开本程序点第 2 个大按钮。</p>';
+      h += '<hr class="wz-hr">';
+    } else {
+      h += '<div class="wz-note">对方电脑没有直接列出共享名字（可能设了访问权限）。' + (C.ports[9100] ? '可以在下面手动填共享名，或者直接点「直接连接」绕过去。' : '可以让对方在电脑上打开本程序点第 2 个大按钮，就能看到共享名。') + '</div>';
+    }
+    h += '<details class="wz-manual"' + (items.length ? '' : ' open') + '><summary>列表里没有 / 不显示名字？手动填共享名</summary>' +
+         '<div style="margin-top:10px"><label class="wz-field"><span>共享名（对方共享时起的名字，例如 HP1020）</span><input id="wzManualShare" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>' +
+         '<button type="button" class="wz-btn" data-wz-act="connect-manual">用这个名字连接 →</button>' +
+         '<p class="wz-small">不知道共享名？让对方打开本程序 → 点第 2 个大按钮「把这台电脑的打印机共享给其他电脑」→ 会看到共享名。</p></div></details>';
+    if(C.ports[9100]){
+      h += '<hr class="wz-hr"><p class="wz-small" style="margin-top:0">不走共享也能连：对方开着直接打印口。</p><div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="go-direct">改走直接连接（不用共享名）</button></div>';
+    }
+    h += '<div class="wz-actions" style="margin-top:16px"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button></div>';
+    $('#wzShareCard').innerHTML = h;
+  });
+}
+
+function wzConnectShare(share, btn){
+  var C = WZ.client;
+  if(C.busy) return;
+  share = String(share || '').trim();
+  if(!share){ toast('共享名是空的', 'warn'); return; }
+  C.busy = true;
+  C.lastShare = share;
+  C.mode = 'share';
+  var old = btn ? btn.innerHTML : '';
+  if(btn){
+    btn.disabled = true;
+    btn.innerHTML = '<span><span class="wz-spin"></span>正在连接 ' + esc(share) + '…</span>';
+  }
+  api('add_share_printer', {host: C.host, share: share}).then(function(r){
+    C.busy = false;
+    if(btn){ btn.disabled = false; btn.innerHTML = old; }
+    if(r.ok){ wzClientDone(r); }
+    else { wzClientShareFail(r, share); }
+  });
+}
+
+function wzClientDone(r){
+  var C = WZ.client;
+  C.mode = 'done';
+  var d = r.data || {};
+  var pname = d.name || (d.printer && d.printer.name) || '';
+  var h = '<div class="wz-card" style="border-left:4px solid var(--green)">';
+  h += '<h2 class="wz-h" style="font-size:26px;margin-bottom:6px">✓ 连上了，可以打印了！</h2>';
+  h += '<p class="wz-sub" style="margin-bottom:10px">' + esc(r.message || '打印机已添加') + (pname ? '（打印机名字：<b>' + esc(pname) + '</b>）' : '') + '</p>';
+  h += '<ol><li>打开要打印的文档，按 <b>Ctrl + P</b>；</li><li>打印机选 <b>' + esc(pname || '刚才添加的这台') + '</b>；</li><li>点「打印」。</li></ol>';
+  h += '<div class="wz-actions">' + (pname ? '<button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(pname) + '">打印一张测试页</button>' : '') +
+       '<button type="button" class="wz-btn ghost" data-wz-act="client-again">再连一台</button>' +
+       '<button type="button" class="wz-btn ghost" data-wz-go="home">回到首页</button></div>';
+  h += '<div class="wz-tiny" id="wzDoneMsg" style="margin-top:10px"></div>';
+  h += '</div>';
+  wzClientMainHTML(h);
+}
+
+function wzClientShareFail(r, share){
+  var C = WZ.client;
+  C.mode = 'fail-share';
+  var diag = (r.data || {}).diagnosis || {};
+  var title = diag.title || r.message || '连接失败';
+  var ask = '我这边连不上你共享的打印机，麻烦你在那台电脑上打开「打印急救箱」，点第 2 个大按钮「把这台电脑的打印机共享给其他电脑」，选一下打印机再点「一键配置好」，完成后把上面显示的地址发我。';
+  var h = '<div class="wz-card" style="border-left:4px solid var(--red)">';
+  h += '<h2 class="wz-h" style="font-size:25px;margin-bottom:6px">没连上：' + esc(title) + '</h2>';
+  h += '<p class="wz-sub" style="margin-bottom:12px">别急，按下面顺序试，通常前一两个办法就能解决。</p>';
+
+  h += '<div class="wz-done bad" style="margin-top:0"><h3 style="font-size:16px">办法 1（最有效）：让对方也打开这个程序</h3>';
+  h += '<p>把下面这段话复制发给对方，他照着点两下就行：</p>';
+  h += '<p style="margin:0 0 10px;background:#fff;border:1px solid var(--line);border-radius:4px;padding:10px 12px;font-size:13px;line-height:1.75;color:var(--ink-2);user-select:text">' + esc(ask) + '</p>';
+  h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-copy="' + esc(ask) + '">复制这段话</button></div></div>';
+
+  h += '<h3 style="font-size:16px;font-weight:800;margin:20px 0 6px">办法 2：用对方电脑的账号密码登录</h3>';
+  h += '<p class="wz-small" style="margin-top:0">如果对方电脑设了开机密码，填上账号和密码，程序会自动用它去连（密码只保存在这台电脑上）。</p>';
+  h += '<div class="wz-row" style="gap:8px;margin-bottom:8px"><input id="wzCredUser" placeholder="对方电脑的账号（如 Administrator）" autocomplete="off" spellcheck="false" style="padding:10px 12px;font-size:14px"><input id="wzCredPass" type="password" placeholder="对方电脑的密码" autocomplete="new-password" style="padding:10px 12px;font-size:14px"></div>';
+  h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="connect-cred" data-share="' + esc(share || '') + '">用这个账号再连一次 →</button></div>';
+
+  if(C.ports[9100]){
+    h += '<hr class="wz-hr"><h3 style="font-size:16px;font-weight:800;margin:0 0 6px">办法 3：绕开共享，直接连</h3>';
+    h += '<p class="wz-small" style="margin-top:0">对方开着直接打印口，不用共享也能连。</p>';
+    h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="go-direct">改走直接连接 →</button></div>';
+  }
+
+  h += '<hr class="wz-hr"><div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 换个地址重试</button><button type="button" class="wz-btn ghost" data-wz-act="pro-client">看详细诊断</button></div>';
+  h += '<p class="wz-tiny" style="margin-top:12px">技术细节（可截图发给懂电脑的人）：</p><p class="wz-tech">' + esc(r.error || r.message || '') + '</p>';
+  h += '</div>';
+  wzClientMainHTML(h);
+}
+
+function wzConnectCred(share, btn){
+  var uEl = $('#wzCredUser'), pEl = $('#wzCredPass');
+  var user = uEl ? uEl.value.trim() : '';
+  var pass = pEl ? pEl.value : '';
+  if(!user || !pass){ toast('账号和密码都要填', 'warn'); return; }
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="wz-spin"></span>正在写入账号…'; }
+  api('set_credential', {host: WZ.client.host, user: user, pass: pass, mode: 'add'}).then(function(r){
+    if(btn){ btn.disabled = false; btn.innerHTML = '用这个账号再连一次 →'; }
+    if(!r.ok){ toast(r.error || r.message || '写入账号失败', 'err'); return; }
+    wzClientMainHTML('<h2 class="wz-h">正在用新账号重新连接…</h2><p class="wz-sub"><span class="wz-spin"></span>稍等几秒…</p>');
+    wzConnectShare(share || WZ.client.lastShare, null);
+  });
+}
+
+function wzClientDirectStep(reason){
+  var C = WZ.client;
+  C.mode = 'direct';
+  C.busy = false;
+  var h = '<h2 class="wz-h">直接连接 <em>' + esc(C.host) + '</em></h2>';
+  h += '<p class="wz-sub">' + esc(reason || '绕过共享，直接通过打印口连接，更省事。') + '</p>';
+  h += '<div class="wz-card">';
+  h += '<div id="wzDirectDriverBox"><p class="wz-small" style="margin:0"><span class="wz-spin"></span>正在自动选驱动…</p></div>';
+  h += '<div class="wz-note" id="wzDirectNote" hidden style="margin-top:12px"></div>';
+  h += '<button type="button" class="wz-big" data-wz-act="connect-direct" id="wzDirectGo" style="margin-top:16px">连接并添加打印机 <span class="arr">→</span></button>';
+  h += '<div class="wz-actions" style="margin-top:14px"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新选地址</button></div>';
+  h += '</div>';
+  wzClientMainHTML(h);
+  api('drivers').then(function(r){
+    var items = wzRealDrivers((r.ok && r.data && r.data.items) || []);
+    C.drivers = items;
+    var box = $('#wzDirectDriverBox'), note = $('#wzDirectNote');
+    if(!box) return;
+    if(!items.length){
+      C.directDriver = '';
+      box.innerHTML = '';
+      $('#wzDirectGo').disabled = true;
+      if(note){ note.hidden = false; note.innerHTML = '这台电脑还没装能出纸的打印机驱动，没法直接添加。<br><button type="button" class="wz-btn" style="margin-top:10px" data-wz-act="pro-drivers">打开驱动仓库装驱动 →</button>'; }
+      return;
+    }
+    var best = wzPickDriver(items) || items[0].name;
+    C.directDriver = best;
+    if(items.length > 1){
+      box.innerHTML = '<details class="wz-manual" id="wzDirectDriverFold"><summary>驱动：' + esc(best) + '（打出来乱码再点这里换）</summary>' +
+        '<label class="wz-field" style="margin-top:10px"><span>换一个驱动</span><select id="wzDirectDriver">' +
+        items.map(function(d){ return '<option value="' + esc(d.name) + '">' + esc(d.name) + '</option>'; }).join('') +
+        '</select></label></details>';
+      var sel = $('#wzDirectDriver');
+      if(sel) sel.value = best;
+    } else {
+      box.innerHTML = '<p class="wz-small" style="margin:0">驱动：' + esc(best) + '（自动选好）</p>';
+    }
+  });
+}
+
+var VIRTUAL_PRINTER_RE = /(microsoft print to pdf|microsoft xps|xps document writer|onenote|fax|send to|导出为wps|wps pdf|adobe pdf|kingsoft virtual|virtual printer|pdf24|foxit|cute ?pdf|nova ?pdf|bullzip|nitro ?pdf|primopdf|pdfcreator|print to pdf|document image writer|software printer driver)/i;
+var GENERIC_DRIVER_RE = /(microsoft enhanced point and print|microsoft enhanced point|microsoft software printer driver)/i;
+/* 驱动下拉只留能实际出纸的驱动，PDF / 传真 / XPS / 虚拟驱动与通用占位驱动不展示 */
+function wzRealDrivers(items){
+  var list = (items || []).filter(function(d){ return !VIRTUAL_PRINTER_RE.test(String((d && d.name) || '')); });
+  var specific = list.filter(function(d){ return !GENERIC_DRIVER_RE.test(String((d && d.name) || '')); });
+  return specific.length ? specific : list;
+}
+function isVirtualPrinter(p){
+  p = p || {};
+  var nm = String(p.name || ''), dr = String(p.driver || ''), pt = String(p.port || '').toUpperCase();
+  if(VIRTUAL_PRINTER_RE.test(nm) || VIRTUAL_PRINTER_RE.test(dr)) return true;
+  if(pt && (pt.indexOf('PORTPROMPT:') === 0 || pt.indexOf('SHRFAX:') === 0 || /\.PDF$/.test(pt) || pt.indexOf('DOCUMENTS\\') === 0)) return true;
+  return false;
+}
+/* 虚拟打印机不能出纸，不列入可选/可修的打印机；真实打印机为空就返回空 */
+function wzRealPrinters(items){
+  return (items || []).filter(function(p){ return !isVirtualPrinter(p); });
+}
+function wzGuessShare(name){
+  var toks = String(name || '').split(/\s+/).filter(function(x){ return /[A-Za-z0-9]/.test(x); });
+  var brand = toks[0] || '';
+  var model = '';
+  for(var i = 1; i < toks.length; i++){ if(/\d/.test(toks[i])){ model = toks[i]; break; } }
+  var s = (brand + model).replace(/[^A-Za-z0-9._-]/g, '');
+  if(s.length > 20) s = s.slice(0, 20);
+  if(s.length < 3) s = 'Printer';
+  return s;
+}
+function wzPickDriver(items){
+  var names = (items || []).map(function(d){ return d.name; });
+  function find(re){ for(var i=0;i<names.length;i++){ if(re.test(names[i])) return names[i]; } return ''; }
+  return find(/HP Universal Printing PCL 6/i) || find(/HP Universal/i) || find(/HP LaserJet/i)
+      || find(/Pantum|奔图/i) || find(/Brother/i) || find(/Canon/i) || find(/HP/i)
+      || names[0] || '';
+}
+
+function wzConnectDirect(btn){
+  var C = WZ.client;
+  if(C.busy) return;
+  var name = '网络打印机 ' + C.host;
+  var sel = $('#wzDirectDriver');
+  var driver = (sel && sel.value) || C.directDriver || '';
+  var note = $('#wzDirectNote');
+  if(!driver){
+    note.hidden = false;
+    note.innerHTML = '还没有选到驱动，没法添加。请先装驱动，或让对方也运行本程序开共享后用共享方式连接。';
+    return;
+  }
+  C.busy = true;
+  var old = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="wz-spin"></span>正在连接，约 10 秒…';
+  api('add_ip_printer', {ip: C.host, port: '9100', kind: 'raw', name: name, driver: driver}).then(function(r){
+    C.busy = false;
+    btn.disabled = false;
+    btn.innerHTML = old;
+    if(r.ok){ wzClientDone(r); return; }
+    note.hidden = false;
+    note.innerHTML = '<b>没连上：</b>' + esc(r.error || r.message || '') + '<br>可以换一个驱动再试一次；或者点「返回」改用共享方式连接。';
+  });
+}
+
+function wzClientNotFound(){
+  var C = WZ.client;
+  C.mode = 'notfound';
+  var h = '<div class="wz-card" style="border-left:4px solid var(--red)">';
+  h += '<h2 class="wz-h" style="font-size:25px">没找到对方电脑</h2>';
+  h += '<p class="wz-sub" style="margin-bottom:10px">地址 <b class="mono">' + esc(C.host) + '</b> 连不上，按顺序检查：</p>';
+  h += '<ol style="margin:0 0 12px 20px;line-height:1.9;font-size:14px">' +
+       '<li><b>对方电脑开着吗？</b>有没有休眠？两台电脑是不是连同一个 Wi-Fi / 路由器 / 热点？</li>' +
+       '<li><b>地址对不对？</b>让对方打开本程序点第 2 个大按钮「把这台电脑的打印机共享给其他电脑」，上方会显示他的地址。</li>' +
+       '<li><b>对方开共享了吗？</b>让对方点第 2 个大按钮，再点「一键配置好」。</li>' +
+       '</ol>';
+  h += '<div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button><button type="button" class="wz-btn ghost" data-wz-act="pro-client">看详细诊断</button></div>';
+  h += '<p class="wz-tiny" style="margin-top:12px">技术细节：' + (C.ports[515] ? '对方开着 LPD 515，但没开共享 445 / 9100；请让对方运行本程序第 2 个大按钮。' : '445 和 9100 都连不上（对方没开共享，或不在同一个网络）。') + '</p>';
+  h += '</div>';
+  wzClientMainHTML(h);
+}
+
+function wzClientBack(){
+  var C = WZ.client;
+  C.busy = false; C.shares = []; C.ports = {}; C.lastShare = '';
+  wzClientHostStep();
+}
+
+/* ---------------- 测试页 ---------------- */
+function wzTestPage(name, btn){
+  if(!name) return;
+  var old = btn ? btn.innerHTML : '';
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="wz-spin"></span>正在发送测试页…'; }
+  api('test_page', {name: name}).then(function(r){
+    if(btn){ btn.disabled = false; btn.innerHTML = old; }
+    var msg = r.ok ? ('测试页已发给「' + name + '」，看看打印机出不出纸') : ('测试页没发出去：' + (r.error || r.message || ''));
+    toast(msg, r.ok ? 'ok' : 'err');
+    var box = $('#wzDoneMsg');
+    if(box) box.innerHTML = r.ok ? esc(msg) : '<span style="color:#8A2A19">' + esc(msg) + '</span>';
+  });
+}
+
+/* ---------------- 事件绑定 ---------------- */
+document.getElementById('wiz').addEventListener('click', function(e){
+  var t = e.target;
+  if(!t || !t.closest) return;
+  var pri = t.closest('#wzHomePrimary');
+  if(pri){ wzOpenLocal(); return; }
+  var goEl = t.closest('[data-wz-go]');
+  if(goEl){ wzGo(goEl.getAttribute('data-wz-go')); return; }
+  var cp = t.closest('[data-wz-copy]');
+  if(cp){
+    copyText(cp.getAttribute('data-wz-copy'));
+    if(cp.classList.contains('wz-chip')) toast('已复制：' + cp.getAttribute('data-wz-copy'), 'ok');
+    return;
+  }
+  var actEl = t.closest('[data-wz-act]');
+  if(!actEl) return;
+  var a = actEl.getAttribute('data-wz-act');
+  if(a === 'pick-host'){ $('#wzClientIp').value = actEl.getAttribute('data-ip'); wzClientNext(actEl.getAttribute('data-ip')); }
+  else if(a === 'pick-printer'){
+    var idx = Number(actEl.getAttribute('data-idx') || 0);
+    WZ.host.selected = idx;
+    WZ.host.touchedShare = false;
+    wzHostRenderPrinters();
+    wzHostSync();
+  }
+  else if(a === 'driver-update'){ wzDriverUpdate(actEl); }
+  else if(a === 'diag-copy'){ wzDiagCopy(); }
+  else if(a === 'open-settings'){ wzOpenSettings(); }
+  else if(a === 'connect-share'){ wzConnectShare(actEl.getAttribute('data-share'), actEl); }
+  else if(a === 'connect-manual'){
+    var s = (($('#wzManualShare') || {}).value || '').trim();
+    if(!s){ toast('先填共享名', 'warn'); return; }
+    wzConnectShare(s, actEl);
+  }
+  else if(a === 'connect-cred'){ wzConnectCred(actEl.getAttribute('data-share'), actEl); }
+  else if(a === 'go-direct'){ wzClientDirectStep(''); }
+  else if(a === 'connect-direct'){ wzConnectDirect(actEl); }
+  else if(a === 'client-back'){ wzClientBack(); }
+  else if(a === 'client-again'){ wzClientBack(); }
+  else if(a === 'test-page'){ wzTestPage(actEl.getAttribute('data-name'), actEl); }
+  else if(a === 'pro-client'){ wzOpenPro('client'); }
+  else if(a === 'pro-host'){ wzOpenPro('host'); }
+  else if(a === 'pro-drivers'){ wzOpenPro('drivers'); }
+});
+
+function wzInit(){
+  var hs = $('#wzHostShare');
+  if(hs){
+    hs.addEventListener('input', function(){ WZ.host.touchedShare = true; });
+    hs.addEventListener('keydown', function(e){ if(e.key === 'Enter') wzHostGo(); });
+  }
+  $('#wzHostGo').addEventListener('click', wzHostGo);
+  $('#wzFixGo').addEventListener('click', wzFixGo);
+  $('#wzLocalGo').addEventListener('click', wzLocalRun);
+  var hfix = $('#wzHomeFixBtn');
+  if(hfix) hfix.addEventListener('click', function(){ wzGo('fix'); });
+  var llink = $('#wzLedgerLink');
+  if(llink) llink.addEventListener('click', function(){ wzOpenPro('ledger'); });
+  var elink = $('#wzErrLink');
+  if(elink) elink.addEventListener('click', function(){ wzOpenPro('errors'); });
+  $('#wzPro').addEventListener('click', function(){ wzOpenPro('home'); });
+  $('#wzPro2').addEventListener('click', function(){ wzOpenPro('home'); });
+  $('#wzUos').addEventListener('click', function(){ wzOpenPro('uos'); });
+  $('#wzQuit').addEventListener('click', function(){ exitApp(); });
+  $('#btnWizard').addEventListener('click', wzOpenWizard);
+  /* 专业模式 · 修改记录页 */
+  var ll = $('#ledgerList');
+  if(ll) ll.addEventListener('click', function(e){
+    var b = e.target.closest('[data-restore-id]');
+    if(!b) return;
+    restoreLedger({ids: [Number(b.getAttribute('data-restore-id'))]}, b);
+  });
+  var bs = $('#btnRestoreSafe');
+  if(bs) bs.addEventListener('click', function(){ restoreLedger({scope: 'safe'}, bs); });
+  var br = $('#btnLedgerRefresh');
+  if(br) br.addEventListener('click', function(){ loadLedger(); });
+}
+
+/* ------------------------------------------------------------------ 启动 */
+function heartbeat(){
+  if(S.exited) return;
+  api('ping', {hidden: !!document.hidden}).catch(function(){});
+}
+/* 页面切到后台/回到前台时立刻报一次状态，避免被浏览器节流误判为已关闭 */
+document.addEventListener('visibilitychange', function(){ heartbeat(); });
+/* 关闭标签页时用 keepalive 通知本地服务退出（心跳超时兜底） */
+window.addEventListener('pagehide', function(){
+  if(S.exited) return;
+  try{
+    fetch('/api/bye', {method:'POST', headers:{'Content-Type':'application/json','X-PK-Token':PK.token}, body:'{}', keepalive:true}).catch(function(){});
+  }catch(e){}
+});
+function refreshSilentOverview(){
+  api('overview').then(function(r){ if(r.ok){ S.overview = r; renderOverview(r); renderFwState(); } });
+}
+
+function init(){
+  renderCompatList();
+  if(document.body.classList.contains('wiz-on')) wzDetectHome(true);
+  loadStatus(false).then(function(){
+    heartbeat();
+    setInterval(heartbeat, 5000);
+    loadLogs();
+    loadDrivers();
+    if(S.status && S.status.dirs) $('#kitPath').value = S.status.dirs.kit || '';
+  });
+}
+wzInit();
+init();
+})();
+</script>
+</body>
+</html>

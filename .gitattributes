@@ -1,0 +1,16 @@
+# 换行与文本编码约定
+* text=auto
+*.md text eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.txt text eol=crlf
+
+# 二进制不做换行转换
+*.ico binary
+*.png binary
+*.jpg binary
+*.exe binary
+*.zip binary

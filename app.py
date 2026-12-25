@@ -1,0 +1,3205 @@
+# -*- coding: utf-8 -*-
+"""
+打印急救箱 PrintKit v1.3.0-beta.4
+==========================================================
+单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
+
+场景：Windows 7/11 主机共享打印机，Windows 10 与 Linux（UOS / 麒麟 / Deepin / Ubuntu）客户端连接；
+      机型涵盖老式惠普（1020/1027 无网口）、新式惠普、奔图、兄弟。
+
+形态：双击 exe -> 提权 -> 启动 127.0.0.1 本地服务 -> 默认浏览器打开工作台。
+      所有操作通过本机 PowerShell / 系统命令完成，不联网、不采集数据。
+"""
+import argparse
+import base64
+import ctypes
+import datetime
+import ipaddress
+import json
+import os
+import platform
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.request
+import webbrowser
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from kit_files import KIT_FILES, gbk_crlf
+
+APP_NAME = "打印急救箱"
+APP_ID = "PrintKit"
+VERSION = "1.3.0-beta.4"
+DISPLAY_VERSION = "1.3.0 内测"
+IS_WINDOWS = os.name == "nt"
+
+# --------------------------------------------------------------------------
+# 目录约定（v1.2 起）
+#   程序数据统一放 %LOCALAPPDATA%\PrintKit（驱动仓库、台账、会话），
+#   日志/注册表备份放 %TEMP%\PrintKit；**不在 exe 旁生成任何文件夹**，
+#   这样退出后删掉 exe 就算清理干净，用户不会看到一堆残留目录。
+# --------------------------------------------------------------------------
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+    BUNDLE_DIR = APP_DIR
+
+TPL_DIR = os.path.join(BUNDLE_DIR, "templates")
+LOG_ROOT = os.path.join(tempfile.gettempdir(), "PrintKit")
+LOG_DIR = os.path.join(LOG_ROOT, "logs")
+BACKUP_DIR = os.path.join(LOG_ROOT, "backup")
+
+
+def _pick_work_dir():
+    """只选用户级目录：LOCALAPPDATA\\PrintKit，失败才退 TEMP\\PrintKit。"""
+    bases = [
+        os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "PrintKit"),
+        os.path.join(tempfile.gettempdir(), "PrintKit"),
+    ]
+    for base in bases:
+        try:
+            os.makedirs(os.path.join(base, "drivers"), exist_ok=True)
+            probe = os.path.join(base, ".pk_write_test")
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write("ok")
+            os.remove(probe)
+            return base
+        except Exception:
+            continue
+    return tempfile.gettempdir()
+
+
+WORK_DIR = _pick_work_dir()
+DRIVERS_DIR = os.path.join(WORK_DIR, "drivers")
+OUTPUT_DIR = os.path.join(WORK_DIR, "输出")
+KIT_DEFAULT_DIR = os.path.join(WORK_DIR, "PRINT-KIT")
+LEDGER_PATH = os.path.join(WORK_DIR, "ledger.json")
+SESSION_PATH = os.path.join(WORK_DIR, "session.json")
+try:
+    os.makedirs(DRIVERS_DIR, exist_ok=True)
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+except Exception:
+    pass
+
+
+def _ensure_drivers_guide():
+    """在驱动包文件夹里留一份说明，打开资源管理器时一眼知道放哪、放什么。"""
+    path = os.path.join(DRIVERS_DIR, "放这里_驱动包说明.txt")
+    try:
+        if os.path.exists(path):
+            return
+        text = ("打印急救箱 · 驱动包文件夹\r\n"
+                "把官网下载的驱动包（.exe / .zip / .inf / .deb）放在本文件夹。\r\n"
+                "按品牌建子文件夹更好找：HP / Pantum / Brother / Linux\r\n"
+                "放好后回到程序的「驱动仓库」页，点「重新扫描」。\r\n")
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            fh.write(text)
+    except Exception:
+        pass
+
+
+_ensure_drivers_guide()
+
+
+# --------------------------------------------------------------------------
+# 日志
+# --------------------------------------------------------------------------
+class Journal:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.lines = []
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8-sig") as fh:
+            fh.write("%s %s  会话开始  %s\r\n" % (APP_NAME, VERSION, time.strftime("%Y-%m-%d %H:%M:%S")))
+
+    def add(self, text, kind="info"):
+        text = str(text)
+        line = "[%s] %s" % (time.strftime("%H:%M:%S"), text)
+        with self.lock:
+            self.lines.append({"t": line, "kind": kind})
+            if len(self.lines) > 3000:
+                del self.lines[:1000]
+            try:
+                with open(self.path, "a", encoding="utf-8") as fh:
+                    fh.write(line + "\r\n")
+            except Exception:
+                pass
+        return line
+
+
+JOURNAL = None  # type: Journal
+
+
+def _prune_logs(keep=12):
+    """只保留最近 keep 份日志文件，避免每次启动都留一份、越积越多。"""
+    try:
+        names = [n for n in os.listdir(LOG_DIR) if re.match(r"^log_\d{8}_\d{6}\.txt$", n)]
+    except Exception:
+        return 0
+    paths = []
+    for n in names:
+        p = os.path.join(LOG_DIR, n)
+        try:
+            paths.append((os.path.getmtime(p), p))
+        except Exception:
+            pass
+    paths.sort(reverse=True)
+    removed = 0
+    for _, p in paths[keep:]:
+        try:
+            os.remove(p)
+            removed += 1
+        except Exception:
+            pass
+    return removed
+
+
+def log_info(text):
+    if JOURNAL:
+        JOURNAL.add(text, "info")
+
+
+def log_ok(text):
+    if JOURNAL:
+        JOURNAL.add(text, "ok")
+
+
+def log_err(text):
+    if JOURNAL:
+        JOURNAL.add(text, "err")
+
+
+# --------------------------------------------------------------------------
+# 进程执行层
+# --------------------------------------------------------------------------
+CATCH_TAIL = (
+    "} catch { $e=$_.Exception; $m=$e.Message; $hr=''; "
+    "try { if($e.HResult){ $hr=('0x{0:X8}' -f $e.HResult) } } catch {}; "
+    "if($e.InnerException){ $m = $m + ' | ' + $e.InnerException.Message }; "
+    "Out-Json @{ ok=$false; error=$m; hresult=$hr } }"
+)
+
+PS_PRELUDE = (
+    "$ErrorActionPreference='Stop';"
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+    "$OutputEncoding=[Text.Encoding]::UTF8;"
+    "function Out-Json($o){ [Console]::Out.WriteLine(($o | ConvertTo-Json -Depth 7 -Compress)) };"
+)
+
+
+def _decode_bytes(raw):
+    if not raw:
+        return ""
+    for enc in ("utf-8", "gbk"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def run_ps(script, timeout=60, env=None):
+    """执行一段 PowerShell，返回最后一行 JSON（dict）。脚本内用 Out-Json 输出。"""
+    if not IS_WINDOWS:
+        return {"ok": False, "error": "仅支持 Windows"}
+    full = PS_PRELUDE + script
+    encoded = base64.b64encode(full.encode("utf-16-le")).decode("ascii")
+    child_env = os.environ.copy()
+    if env:
+        for key, val in env.items():
+            child_env[str(key)] = str(val)
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+            capture_output=True,
+            timeout=timeout,
+            env=child_env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "命令执行超时（%d 秒）" % timeout, "timeout": True}
+    except Exception as exc:
+        return {"ok": False, "error": "无法启动 PowerShell：%s" % exc}
+    out = _decode_bytes(proc.stdout)
+    err = _decode_bytes(proc.stderr)
+    for line in reversed([ln.strip() for ln in out.splitlines() if ln.strip()]):
+        if line.startswith("{") and line.endswith("}"):
+            try:
+                data = json.loads(line)
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                continue
+    msg = (err.strip() or out.strip() or ("PowerShell 退出码 %s" % proc.returncode))[:900]
+    return {"ok": False, "error": msg}
+
+
+def run_exec(args, timeout=60, encoding="gbk"):
+    """执行系统命令（netsh / sc / reg / pnputil / cmdkey / ping），GBK 解码输出。"""
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "code": -1, "out": "", "err": "执行超时（%d 秒）" % timeout}
+    except Exception as exc:
+        return {"ok": False, "code": -1, "out": "", "err": str(exc)}
+    out = (proc.stdout or b"").decode(encoding, errors="replace").strip()
+    err = (proc.stderr or b"").decode(encoding, errors="replace").strip()
+    return {"ok": proc.returncode == 0, "code": proc.returncode, "out": out, "err": err}
+
+
+# --------------------------------------------------------------------------
+# 参数校验（所有用户输入都要过这里，拼进脚本的值再走环境变量）
+# --------------------------------------------------------------------------
+def _s(val):
+    return ("" if val is None else str(val)).strip()
+
+
+def valid_ip(text):
+    try:
+        ipaddress.IPv4Address(text)
+        return True
+    except Exception:
+        return False
+
+
+def valid_host(text):
+    """IP 或 NetBIOS/主机名，不接受任何空格、斜杠、引号。"""
+    if not text or len(text) > 63:
+        return False
+    if valid_ip(text):
+        return True
+    return re.match(r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,62}$", text) is not None
+
+
+def valid_port(text):
+    try:
+        n = int(text)
+    except Exception:
+        return False
+    return 1 <= n <= 65535
+
+
+def valid_share(text):
+    if not text or len(text) > 64:
+        return False
+    if re.search(r"[\s\\/:*?\"<>|]", text):
+        return False
+    return True
+
+
+def valid_printer_name(text):
+    if not text or len(text) > 80:
+        return False
+    if re.search(r"[\\/:*?\"<>|]", text):
+        return False
+    if text.endswith(" ") or text.endswith("."):
+        return False
+    return True
+
+
+def valid_queue(text):
+    return text is not None and re.match(r"^[A-Za-z0-9._\-]{1,64}$", text) is not None
+
+
+# --------------------------------------------------------------------------
+# PowerShell 脚本（全部静态文本，动态值走 PK_* 环境变量，避免拼接注入）
+# --------------------------------------------------------------------------
+STATUS_PS = r"""
+$isAdmin = $false
+try { $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
+$os = $null; try { $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch {}
+$spStatus = 'Missing'; $spStart = ''
+try { $sp = Get-Service -Name Spooler -ErrorAction Stop; $spStatus = "$($sp.Status)"; $spStart = "$($sp.StartType)" } catch {}
+$q = 0
+try { $d = Join-Path $env:windir 'System32\spool\PRINTERS'; if(Test-Path -LiteralPath $d){ $q = @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count } } catch {}
+$ips = @()
+try {
+  foreach($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+    if($n.OperationalStatus -ne 'Up'){ continue }
+    if($n.NetworkInterfaceType -eq 'Loopback'){ continue }
+    foreach($u in $n.GetIPProperties().UnicastAddresses){
+      $a = $u.Address
+      if($a.AddressFamily -eq 'InterNetwork'){ $s = $a.IPAddressToString; if($s -notlike '127.*' -and $s -notlike '169.254.*'){ $ips += @{ name = "$($n.Name)"; ip = $s } } }
+    }
+  }
+} catch {}
+$pc = -1; $plist = @()
+try { $plist = @(Get-Printer -ErrorAction Stop | ForEach-Object { @{ name = "$($_.Name)"; driver = "$($_.DriverName)" } }); $pc = $plist.Count } catch {}
+Out-Json @{ ok=$true; admin=$isAdmin; os="$($os.Caption)"; osVersion="$($os.Version)"; build="$($os.BuildNumber)"; arch="$env:PROCESSOR_ARCHITECTURE"; host="$env:COMPUTERNAME"; user="$env:USERNAME"; psver="$($PSVersionTable.PSVersion)"; spooler=@{ status=$spStatus; startType=$spStart }; queue=$q; ips=$ips; printerCount=$pc; printers=$plist }
+"""
+
+OVERVIEW_PS = r"""
+$out = @{}
+$isAdmin = $false
+try { $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
+$out.admin = $isAdmin
+$os = $null; try { $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } catch {}
+$out.os = "$($os.Caption)"; $out.osVersion = "$($os.Version)"; $out.build = "$($os.BuildNumber)"; $out.host = "$env:COMPUTERNAME"
+$spStatus = 'Missing'; $spStart = ''
+try { $sp = Get-Service -Name Spooler -ErrorAction Stop; $spStatus = "$($sp.Status)"; $spStart = "$($sp.StartType)" } catch {}
+$out.spooler = @{ status = $spStatus; startType = $spStart }
+$q = 0
+try { $d = Join-Path $env:windir 'System32\spool\PRINTERS'; if(Test-Path -LiteralPath $d){ $q = @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count } } catch {}
+$out.queue = $q
+$printers = @()
+try {
+  $defaults = @(); try { $defaults = @(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { $_.Default } | ForEach-Object { "$($_.Name)" }) } catch {}
+  $printers = @(Get-Printer -ErrorAction Stop | ForEach-Object {
+    $st = "$($_.PrinterStatus)"
+    @{ name = "$($_.Name)"; driver = "$($_.DriverName)"; port = "$($_.PortName)"; shared = [bool]$_.Shared; shareName = "$($_.ShareName)"; default = ($defaults -contains "$($_.Name)"); offline = ($st -eq 'Offline'); status = $st }
+  })
+} catch {}
+$out.printers = $printers
+$ports = @()
+try { $ports = @(Get-PrinterPort -ErrorAction Stop | ForEach-Object { @{ name = "$($_.Name)"; host = "$($_.PrinterHostAddress)"; port = [int]$_.PortNumber; protocol = "$($_.Protocol)"; desc = "$($_.Description)" } }) } catch {}
+$out.ports = $ports
+$shares = @()
+try { $shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special -and $_.Name -notlike '*$' } | ForEach-Object { @{ name = "$($_.Name)"; path = "$($_.Path)"; desc = "$($_.Description)" } }) } catch {}
+$out.shares = $shares
+$compat = @{}
+$regList = @(
+  @{ id = 'rpc'; path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print'; name = 'RpcAuthnLevelPrivacyEnabled' },
+  @{ id = 'guest'; path = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'; name = 'AllowInsecureGuestAuth' },
+  @{ id = 'smbsrv'; path = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'; name = 'RequireSecuritySignature' },
+  @{ id = 'smbcli'; path = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters'; name = 'RequireSecuritySignature' },
+  @{ id = 'pnp'; path = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint'; name = 'RestrictDriverInstallationToAdministrators' }
+)
+foreach($r in $regList){
+  $exists = $false; $v = $null
+  try { $it = Get-ItemProperty -LiteralPath $r.path -Name $r.name -ErrorAction Stop; $exists = $true; $v = [int]$it.($r.name) } catch { $exists = $false }
+  $compat[$r.id] = @{ exists = $exists; value = $v }
+}
+$out.compat = $compat
+$out.lpd = @{ state = 'unknown' }
+try { $f = Get-WindowsOptionalFeature -Online -FeatureName Print-Services-For-Unix -ErrorAction Stop; $out.lpd = @{ state = "$($f.State)" } } catch { $out.lpd = @{ state = 'unknown'; error = $_.Exception.Message } }
+$fw = @()
+try { $fw = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { @{ name = "$($_.Name)"; enabled = [bool]$_.Enabled } }) } catch {}
+$out.firewall = $fw
+$rules = @()
+try { $rules = @(Get-NetFirewallRule -DisplayName 'PrintKit-*' -ErrorAction SilentlyContinue | ForEach-Object { @{ name = "$($_.DisplayName)"; enabled = "$($_.Enabled)" } }) } catch {}
+$out.rules = $rules
+$listen = @()
+try { $listen = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 139,445,515,631,9100 } | Select-Object -ExpandProperty LocalPort -Unique | Sort-Object) } catch {}
+$out.listen = $listen
+$smb = @{}
+try { $sc = Get-SmbClientConfiguration -ErrorAction Stop; $smb.clientSig = [bool]$sc.RequireSecuritySignature; $smb.guestLogon = [bool]$sc.EnableInsecureGuestLogons } catch {}
+try { $ss = Get-SmbServerConfiguration -ErrorAction Stop; $smb.serverSig = [bool]$ss.RequireSecuritySignature; $smb.serverGuest = [bool]$ss.EnableInsecureGuestAuth } catch {}
+$out.smb = $smb
+Out-Json @{ ok = $true; data = $out }
+"""
+
+DRIVERS_PS = r"""
+try {
+  $items = @(Get-PrinterDriver -ErrorAction Stop | Sort-Object Name | ForEach-Object { @{ name = "$($_.Name)"; manufacturer = "$($_.Manufacturer)"; env = "$($_.PrinterEnvironment)" } })
+  Out-Json @{ ok = $true; items = $items }
+""" + CATCH_TAIL
+
+PORTS_PS = r"""
+try {
+  $items = @(Get-PrinterPort -ErrorAction Stop | ForEach-Object { @{ name = "$($_.Name)"; host = "$($_.PrinterHostAddress)"; port = [int]$_.PortNumber; protocol = "$($_.Protocol)"; desc = "$($_.Description)" } })
+  Out-Json @{ ok = $true; items = $items }
+""" + CATCH_TAIL
+
+SHARES_PS = r"""
+$items = @()
+try { $items = @(Get-CimInstance Win32_Printer -ErrorAction Stop | Where-Object { $_.Shared } | ForEach-Object { @{ name = "$($_.Name)"; share = "$($_.ShareName)"; driver = "$($_.DriverName)"; port = "$($_.PortName)" } }) } catch {}
+$folders = @()
+try { $folders = @(Get-SmbShare -ErrorAction SilentlyContinue | Where-Object { -not $_.Special -and $_.Name -notlike '*$' -and $_.Path } | ForEach-Object { @{ name = "$($_.Name)"; path = "$($_.Path)" } }) } catch {}
+Out-Json @{ ok = $true; items = $items; folders = $folders }
+"""
+
+CLEAR_QUEUE_PS = r"""
+try {
+  $dir = Join-Path $env:windir 'System32\spool\PRINTERS'
+  $before = 0
+  if(Test-Path -LiteralPath $dir){ $before = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count }
+  $stopErr = ''
+  try { Stop-Service -Name Spooler -Force -ErrorAction Stop } catch { $stopErr = $_.Exception.Message; try { & sc.exe stop Spooler | Out-Null } catch {} }
+  Start-Sleep -Milliseconds 900
+  $svcNow = Get-Service -Name Spooler -ErrorAction SilentlyContinue
+  $isStopped = ($svcNow -ne $null -and "$($svcNow.Status)" -ne 'Running')
+  if((-not $isStopped) -and $stopErr -ne ''){
+    Out-Json @{ ok = $false; error = "无法停止 Print Spooler：$stopErr"; stopError = $stopErr; before = $before }; exit 0
+  }
+  $removed = 0
+  if(Test-Path -LiteralPath $dir){
+    Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+      try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop; $removed = $removed + 1 } catch {}
+    }
+  }
+  try { Start-Service -Name Spooler -ErrorAction Stop } catch {}
+  Start-Sleep -Milliseconds 600
+  $svc = Get-Service -Name Spooler -ErrorAction SilentlyContinue
+  $status = 'Missing'; if($svc){ $status = "$($svc.Status)" }
+  $after = 0
+  if(Test-Path -LiteralPath $dir){ $after = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count }
+  if($status -eq 'Running'){ Out-Json @{ ok = $true; before = $before; removed = $removed; after = $after; status = $status; stopError = $stopErr } }
+  else { Out-Json @{ ok = $false; error = "打印服务未能重新启动（当前状态：$status）。请打开 services.msc 手动检查 Print Spooler。"; before = $before; removed = $removed; after = $after; status = $status } }
+""" + CATCH_TAIL
+
+CREATE_PORT_RAW_PS = r"""
+$ip = $env:PK_IP; $num = [int]$env:PK_PORTNUM; $name = $env:PK_PORTNAME
+try {
+  $all = @(Get-PrinterPort -ErrorAction SilentlyContinue)
+  $hit = @($all | Where-Object { $_.PrinterHostAddress -eq $ip -and [int]$_.PortNumber -eq $num -and "$($_.Protocol)" -eq 'RAW' } | Select-Object -First 1)
+  if($hit.Count -gt 0){ Out-Json @{ ok = $true; portName = "$($hit[0].Name)"; reused = $true }; exit 0 }
+  $same = @($all | Where-Object { $_.Name -eq $name } | Select-Object -First 1)
+  if($same.Count -gt 0){ Out-Json @{ ok = $false; code = 'PORT_NAME_CONFLICT'; error = "端口名 $name 已被占用（现指向 $($same[0].PrinterHostAddress):$($same[0].PortNumber)），请先移除旧打印机或换一个 IP" }; exit 0 }
+  Add-PrinterPort -Name $name -PrinterHostAddress $ip -PortNumber $num -ErrorAction Stop
+  $chk = @(Get-PrinterPort -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if($chk.Count -gt 0){ Out-Json @{ ok = $true; portName = "$($chk[0].Name)"; reused = $false } }
+  else { Out-Json @{ ok = $false; error = '端口创建命令已执行，但未查询到新端口' } }
+""" + CATCH_TAIL
+
+CREATE_PORT_LPR_PS = r"""
+$name = $env:PK_PORTNAME; $ip = $env:PK_IP; $q = $env:PK_QUEUE
+try {
+  $same = @(Get-PrinterPort -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if($same.Count -gt 0){ Out-Json @{ ok = $true; portName = "$($same[0].Name)"; reused = $true }; exit 0 }
+  Add-PrinterPort -Name $name -LprHostAddress $ip -LprQueueName $q -ErrorAction Stop
+  $chk = @(Get-PrinterPort -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if($chk.Count -gt 0){ Out-Json @{ ok = $true; portName = "$($chk[0].Name)"; reused = $false } }
+  else { Out-Json @{ ok = $false; error = 'LPR 端口创建命令已执行，但未查询到新端口' } }
+""" + CATCH_TAIL
+
+ADD_IP_PRINTER_PS = r"""
+$pname = $env:PK_PNAME; $drv = $env:PK_DRIVER; $port = $env:PK_PORTNAME
+try {
+  $all = @(Get-Printer -ErrorAction SilentlyContinue)
+  $ex = @($all | Where-Object { $_.Name -eq $pname } | Select-Object -First 1)
+  if($ex.Count -gt 0){ Out-Json @{ ok = $false; code = 'EXISTS'; error = "已存在同名打印机：$pname（端口：$($ex[0].PortName)）" }; exit 0 }
+  $d = @(Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $drv } | Select-Object -First 1)
+  if($d.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_DRIVER'; error = "系统中没有已安装的驱动：$drv" }; exit 0 }
+  $pt = @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $port } | Select-Object -First 1)
+  if($pt.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_PORT'; error = "端口不存在：$port" }; exit 0 }
+  Add-Printer -Name $pname -DriverName $drv -PortName $port -ErrorAction Stop
+  Start-Sleep -Milliseconds 500
+  $np = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $pname } | Select-Object -First 1)
+  if($np.Count -gt 0){ Out-Json @{ ok = $true; name = "$($np[0].Name)"; port = "$($np[0].PortName)"; driver = "$($np[0].DriverName)"; status = "$($np[0].PrinterStatus)" } }
+  else { Out-Json @{ ok = $false; error = '添加命令已执行，但未查询到打印机，可能被系统回滚' } }
+""" + CATCH_TAIL
+
+ADD_SHARE_PRINTER_PS = r"""
+$h = $env:PK_HOST; $s = $env:PK_SHARE
+$conn = '\\' + $h + '\' + $s
+try {
+  $all = @(Get-Printer -ErrorAction SilentlyContinue)
+  $ex = @($all | Where-Object { $_.PortName -eq $conn } | Select-Object -First 1)
+  if($ex.Count -gt 0){ Out-Json @{ ok = $true; already = $true; name = "$($ex[0].Name)"; connection = $conn; driver = "$($ex[0].DriverName)" }; exit 0 }
+  Add-Printer -ConnectionName $conn -ErrorAction Stop
+  Start-Sleep -Milliseconds 800
+  $np = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.PortName -eq $conn -or $_.Name -eq $s } | Select-Object -First 1)
+  if($np.Count -gt 0){ Out-Json @{ ok = $true; already = $false; name = "$($np[0].Name)"; connection = $conn; driver = "$($np[0].DriverName)" } }
+  else { Out-Json @{ ok = $false; error = '连接命令返回成功，但系统中查不到新打印机（共享名可能不存在，或驱动未下发）' } }
+""" + CATCH_TAIL
+
+SET_REG_PS = r"""
+$path = $env:PK_REG_PATH; $name = $env:PK_REG_NAME; $val = [int]$env:PK_REG_VAL
+try {
+  if(-not (Test-Path -LiteralPath $path)){ New-Item -Path $path -Force -ErrorAction Stop | Out-Null }
+  New-ItemProperty -LiteralPath $path -Name $name -Value $val -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+  $cur = (Get-ItemProperty -LiteralPath $path -Name $name -ErrorAction Stop).$name
+  Out-Json @{ ok = $true; value = [int]$cur }
+""" + CATCH_TAIL
+
+LPD_PS = r"""
+try {
+  $feats = @(Get-WindowsOptionalFeature -Online -ErrorAction Stop | Where-Object { $_.FeatureName -match '^Print-Services-For-' })
+  $changed = @()
+  foreach($f in $feats){
+    if($f.State -ne 'Enabled'){
+      try {
+        $r = Enable-WindowsOptionalFeature -Online -FeatureName $f.FeatureName -All -NoRestart -ErrorAction Stop
+        $changed += @{ name = "$($f.FeatureName)"; ok = $true; restart = [bool]$r.RestartNeeded }
+      } catch {
+        $changed += @{ name = "$($f.FeatureName)"; ok = $false; error = $_.Exception.Message }
+      }
+    }
+  }
+  $states = @(Get-WindowsOptionalFeature -Online -ErrorAction Stop | Where-Object { $_.FeatureName -match '^Print-Services-For-' } | ForEach-Object { @{ name = "$($_.FeatureName)"; state = "$($_.State)" } })
+  Out-Json @{ ok = $true; changed = $changed; states = $states }
+""" + CATCH_TAIL
+
+SPOOLER_AUTO_PS = r"""
+try {
+  Set-Service -Name Spooler -StartupType Automatic -ErrorAction Stop
+  $svc = Get-Service -Name Spooler -ErrorAction Stop
+  if($svc.Status -ne 'Running'){ Start-Service -Name Spooler -ErrorAction Stop; Start-Sleep -Milliseconds 600 }
+  $svc2 = Get-Service -Name Spooler -ErrorAction Stop
+  $svc3 = Get-CimInstance Win32_Service -Filter "Name='Spooler'" -ErrorAction SilentlyContinue
+  $st = "$($svc2.Status)"; $smt = "$($svc2.StartType)"; if($svc3){ $st = "$($svc3.State)"; $smt = "$($svc3.StartMode)" }
+  Out-Json @{ ok = ($st -eq 'Running'); status = $st; startType = $smt }
+""" + CATCH_TAIL
+
+
+PRINTERS_PS = r"""
+try {
+  $items = @(Get-Printer -ErrorAction Stop | ForEach-Object { @{ name = "$($_.Name)"; driver = "$($_.DriverName)"; port = "$($_.PortName)"; shared = [bool]$_.Shared; shareName = "$($_.ShareName)" } })
+  Out-Json @{ ok = $true; items = $items }
+""" + CATCH_TAIL
+
+SHARE_PRINTER_PS = r"""
+$pn = $env:PK_PNAME; $sn = $env:PK_SHARE
+try {
+  $p = @(Get-Printer -ErrorAction Stop | Where-Object { $_.Name -eq $pn } | Select-Object -First 1)
+  if($p.Count -eq 0){ Out-Json @{ ok = $false; code = 'NOT_FOUND'; error = "系统里没有名为 $pn 的打印机" }; exit 0 }
+  Set-Printer -Name $pn -Shared $true -ShareName $sn -ErrorAction Stop
+  Start-Sleep -Milliseconds 300
+  $c = @(Get-Printer -Name $pn -ErrorAction Stop)[0]
+  Out-Json @{ ok = [bool]$c.Shared; name = "$($c.Name)"; shareName = "$($c.ShareName)" }
+""" + CATCH_TAIL
+
+
+
+DETECT_PS = r"""
+$out = @{}
+$spStatus = 'Missing'; $spStart = ''
+try { $sp = Get-Service -Name Spooler -ErrorAction Stop; $spStatus = "$($sp.Status)"; $spStart = "$($sp.StartType)" } catch {}
+$q = 0
+try { $d = Join-Path $env:windir 'System32\spool\PRINTERS'; if(Test-Path -LiteralPath $d){ $q = @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' }).Count } } catch {}
+$printers = @()
+try { $printers = @(Get-Printer -ErrorAction Stop | ForEach-Object { @{ name = "$($_.Name)"; driver = "$($_.DriverName)"; port = "$($_.PortName)"; shared = [bool]$_.Shared; shareName = "$($_.ShareName)"; status = "$($_.PrinterStatus)" } }) } catch {}
+$wmi = @()
+try { $wmi = @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue) } catch {}
+$defaults = @($wmi | Where-Object { $_.Default } | ForEach-Object { "$($_.Name)" })
+$offline = @($wmi | Where-Object { $_.WorkOffline } | ForEach-Object { "$($_.Name)" })
+$pnp = @()
+$maybeReal = @($printers | Where-Object { "$($_.Name)" -notmatch 'Microsoft Print to PDF|Microsoft XPS|XPS Document Writer|OneNote|Fax|WPS PDF|Adobe PDF|Virtual Printer|PDF24|Foxit|PrimoPDF' })
+try {
+  if($maybeReal.Count -gt 0){ throw 'skip' }
+  $all = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue)
+  foreach($dv in $all){
+    $inst = "$($dv.InstanceId)"; $cls = "$($dv.Class)"; $fn = "$($dv.FriendlyName)"; $svc = ''
+    try { $svc = "$($dv.Service)" } catch {}
+    $keep = ($inst -like 'USBPRINT\*') -or ($cls -eq 'Printer') -or ($svc -eq 'usbprint') -or ((($cls -eq 'USB') -or ($cls -eq 'Unknown')) -and ($fn -match '打印|Print'))
+    if($keep){
+      $pnp += @{ instanceId = $inst; name = $fn; status = "$($dv.Status)"; problem = "$($dv.Problem)"; klass = $cls; service = $svc }
+    }
+  }
+} catch {}
+$out.spooler = @{ status = $spStatus; startType = $spStart }
+$out.queue = $q
+$out.printers = $printers
+$out.defaults = $defaults
+$out.offline = $offline
+$out.pnp = $pnp
+Out-Json $out
+"""
+
+ENABLE_PNP_PS = r"""
+$id = $env:PK_INSTANCE
+try {
+  $dv = Get-PnpDevice -InstanceId $id -ErrorAction Stop
+  $before = "$($dv.Status)"
+  if($before -ne 'OK'){
+    Enable-PnpDevice -InstanceId $id -Confirm:$false -ErrorAction Stop
+    Start-Sleep -Milliseconds 1200
+  }
+  $now = Get-PnpDevice -InstanceId $id -ErrorAction SilentlyContinue
+  $st = ''; $pr = ''
+  if($now){ $st = "$($now.Status)"; $pr = "$($now.Problem)" }
+  if($st -eq 'OK'){ Out-Json @{ ok = $true; status = $st; problem = $pr } }
+  else { Out-Json @{ ok = $false; error = "启用后设备状态仍是 $st（$pr）"; status = $st; problem = $pr } }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+ADD_QUEUE_PS = r"""
+$devName = $env:PK_DEVNAME
+try {
+  $drivers = @(Get-PrinterDriver -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)" })
+  if($drivers.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_DRIVER'; error = '系统里还没有任何打印驱动' }; exit 0 }
+  $pick = ''
+  foreach($tok in ($devName -split '\s+')){
+    if($tok.Length -lt 3 -or $tok -notmatch '^[A-Za-z0-9]+$'){ continue }
+    foreach($d in $drivers){ if($d -like "*$tok*"){ $pick = $d; break } }
+    if($pick){ break }
+  }
+  if(-not $pick){
+    $brands = @('HP','Hewlett','Pantum','Brother','Canon','Epson','Lenovo','Xerox','Samsung','Ricoh','Kyocera','Lexmark')
+    foreach($b in $brands){
+      $hit = @($drivers | Where-Object { $_ -like "*$b*" } | Select-Object -First 1)
+      if($hit.Count -gt 0){ $pick = "$($hit[0])"; break }
+    }
+  }
+  if(-not $pick){
+    foreach($d in $drivers){ if($d -notmatch 'PDF|XPS|Fax|OneNote|WPS|Adobe|Virtual|Kingsoft|Foxit'){ $pick = $d; break } }
+  }
+  if(-not $pick){ Out-Json @{ ok = $false; code = 'NO_DRIVER'; error = '系统里没有匹配的打印驱动' }; exit 0 }
+
+  $ports = @(Get-PrinterPort -ErrorAction SilentlyContinue)
+  $port = ''
+  try {
+    $usb = @($ports | Where-Object { "$($_.Name)" -match '^USB\d+$' } | Select-Object -First 1)
+    if($usb.Count -gt 0){ $port = "$($usb[0].Name)" }
+  } catch {}
+  if(-not $port){
+    for($i = 1; $i -le 30; $i++){
+      $cand = ('USB{0:D3}' -f $i)
+      $used = @($ports | Where-Object { "$($_.Name)" -eq $cand })
+      if($used.Count -eq 0){ $port = $cand; break }
+    }
+    if(-not $port){ $port = 'USB001' }
+    try { Add-PrinterPort -Name $port -ErrorAction Stop } catch {
+      $exists = @(Get-PrinterPort -Name $port -ErrorAction SilentlyContinue)
+      if($exists.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_PORT'; error = "创建端口 $port 失败：$($_.Exception.Message)" }; exit 0 }
+    }
+  }
+
+  $name = $devName
+  if(-not $name -or $name -match 'USB 打印支持|USB Printing Support|USB 打印机'){ $name = 'USB 打印机' }
+  if(@(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }).Count -gt 0){ $name = ($name + ' (' + $port + ')') }
+  Add-Printer -Name $name -DriverName $pick -PortName $port -ErrorAction Stop
+  Start-Sleep -Milliseconds 600
+  $np = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name } | Select-Object -First 1)
+  if($np.Count -gt 0){ Out-Json @{ ok = $true; name = $name; driver = $pick; port = $port } }
+  else { Out-Json @{ ok = $false; error = '添加命令已执行，但列表里查不到这台打印机' } }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+SET_DEFAULT_PS = r"""
+$pn = $env:PK_PNAME
+try {
+  $p = @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $pn } | Select-Object -First 1)
+  if($p.Count -eq 0){ Out-Json @{ ok = $false; error = '找不到这台打印机' }; exit 0 }
+  $r = $p[0].SetDefaultPrinter()
+  $chk = @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Default } | ForEach-Object { "$($_.Name)" })
+  if($chk -contains $pn){ Out-Json @{ ok = $true; name = $pn } } else { Out-Json @{ ok = $false; error = '设置默认打印机未生效' } }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+UNSHARE_PS = r"""
+$pn = $env:PK_PNAME
+try {
+  $p = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $pn } | Select-Object -First 1)
+  if($p.Count -eq 0){ Out-Json @{ ok = $true; skipped = $true; message = '打印机已不存在，无需处理' }; exit 0 }
+  if(-not $p[0].Shared){ Out-Json @{ ok = $true; skipped = $true; message = '这台打印机当前没有共享' }; exit 0 }
+  Set-Printer -Name $pn -Shared $false -ErrorAction Stop
+  Out-Json @{ ok = $true; message = '已取消共享：' + $pn }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+REMOVE_PRINTER_PS = r"""
+$pn = $env:PK_PNAME
+try {
+  $p = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $pn } | Select-Object -First 1)
+  if($p.Count -eq 0){ Out-Json @{ ok = $true; skipped = $true; message = '打印机已不存在' }; exit 0 }
+  Remove-Printer -Name $pn -ErrorAction Stop
+  Start-Sleep -Milliseconds 300
+  $chk = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $pn })
+  if($chk.Count -eq 0){ Out-Json @{ ok = $true; message = '已移除打印机：' + $pn } }
+  else { Out-Json @{ ok = $false; error = '移除命令已执行，但打印机仍在列表里' } }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+REMOVE_PORT_PS = r"""
+$pn = $env:PK_PORTNAME
+try {
+  $p = @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $pn } | Select-Object -First 1)
+  if($p.Count -eq 0){ Out-Json @{ ok = $true; skipped = $true; message = '端口已不存在' }; exit 0 }
+  $used = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.PortName -eq $pn })
+  if($used.Count -gt 0){ Out-Json @{ ok = $false; error = "还有打印机在使用端口 $pn，不能移除" }; exit 0 }
+  Remove-PrinterPort -Name $pn -ErrorAction Stop
+  Out-Json @{ ok = $true; message = '已移除端口：' + $pn }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+DRIVER_UPDATE_PS = r"""
+$kw = $env:PK_KW
+try {
+  $session = New-Object -ComObject Microsoft.Update.Session
+  $searcher = $session.CreateUpdateSearcher()
+  $res = $searcher.Search("IsInstalled=0 and Type='Driver'")
+  $tokens = @()
+  foreach($t in ($kw -split '\s+')){ if($t.Length -ge 3 -and $t -match '^[A-Za-z0-9]+$'){ $tokens += $t.ToLower() } }
+  $brandWords = @('hp','hewlett','laserjet','deskjet','officejet','pantum','brother','canon','epson','xerox','lexmark','kyocera','ricoh','samsung','lenovo')
+  $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+  $found = @(); $picked = @()
+  foreach($u in $res.Updates){
+    $title = "$($u.Title)"
+    $cats = @()
+    try { foreach($c in $u.Categories){ $cats += "$($c.Name)" } } catch {}
+    $tl = $title.ToLower()
+    $isPrinter = ($cats -contains 'Printers') -or ($tl -match 'print|laserjet|deskjet|officejet|pantum|brother|canon|epson|xerox|lexmark|kyocera')
+    if(-not $isPrinter){ continue }
+    $found += $title
+    $match = $false
+    if($tokens.Count -gt 0){
+      foreach($t in $tokens){ if($tl.Contains($t)){ $match = $true; break } }
+    } else {
+      foreach($b in $brandWords){ if($tl.Contains($b)){ $match = $true; break } }
+    }
+    if($match -and $toInstall.Count -lt 4){
+      try { $u.AcceptEula() } catch {}
+      $toInstall.Add($u) | Out-Null
+      $picked += $title
+    }
+  }
+  if($toInstall.Count -eq 0){ Out-Json @{ ok = $false; code = 'NONE'; error = 'Windows 更新里没有找到匹配的打印机驱动'; found = $found }; exit 0 }
+  $dl = $session.CreateUpdateDownloader(); $dl.Updates = $toInstall
+  $dlRes = $dl.Download()
+  $inst = $session.CreateUpdateInstaller(); $inst.Updates = $toInstall
+  $iRes = $inst.Install()
+  $rc = [int]$iRes.ResultCode
+  Out-Json @{ ok = ($rc -eq 2 -or $rc -eq 3); code = 'DONE'; resultCode = $rc; reboot = [bool]$iRes.RebootRequired; installed = $picked; found = $found }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
+
+
+# --------------------------------------------------------------------------
+# 注册表兼容项（默认全部不勾选；每项对应文档 reg 里的一条）
+# --------------------------------------------------------------------------
+COMPAT_ITEMS = [
+    {
+        "id": 1, "key": "rpc", "title": "关闭打印 RPC 隐私认证",
+        "solves": "0x0000011b", "risk": "中",
+        "desc": "Win10/11 默认强制 RPC 隐私认证，旧主机或旧驱动会直接拒绝共享连接。关掉它恢复兼容，代价是打印 RPC 不再强制加密。",
+        "path": r"HKLM:\SYSTEM\CurrentControlSet\Control\Print",
+        "regpath": r"HKLM\SYSTEM\CurrentControlSet\Control\Print",
+        "values": [("RpcAuthnLevelPrivacyEnabled", 0)],
+        "needs_spooler": True,
+    },
+    {
+        "id": 2, "key": "guest", "title": "允许来宾访问",
+        "solves": "拒绝访问 / 连 Win7 老主机", "risk": "中",
+        "desc": "Win10 1709 以后默认禁止匿名访问 SMB 共享，连 Win7 的打印机常报「拒绝访问」。开启后允许来宾身份读取共享（即允许不安全的来宾登录）。",
+        "path": r"HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "regpath": r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "values": [("AllowInsecureGuestAuth", 1)],
+        "needs_spooler": False,
+    },
+    {
+        "id": 3, "key": "smbsrv", "title": "服务端不强制 SMB 签名",
+        "solves": "Win11 24H2 共享连不上", "risk": "低",
+        "desc": "Win11 24H2 起服务端默认强制 SMB 签名，老客户端（Win7 / 老版本 Linux）连不上。关闭强制签名。",
+        "path": r"HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "regpath": r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "values": [("RequireSecuritySignature", 0)],
+        "needs_spooler": False,
+    },
+    {
+        "id": 4, "key": "smbcli", "title": "客户端不强制 SMB 签名",
+        "solves": "连老主机被拒", "risk": "低",
+        "desc": "客户端（本机去连别人）不强制要求 SMB 签名，方便连 Win7 / 老 NAS 上的共享打印机。",
+        "path": r"HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters",
+        "regpath": r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters",
+        "values": [("RequireSecuritySignature", 0)],
+        "needs_spooler": False,
+    },
+    {
+        "id": 5, "key": "pnp", "title": "放宽驱动安装限制",
+        "solves": "0x00000bcb / 无法安装驱动", "risk": "中",
+        "desc": "允许非管理员安装共享打印机下发的驱动，并信任指定服务器下发的驱动包（Point and Print 限制）。这是 PrintNightmare 之后的默认限制，放宽会降低防护。",
+        "path": r"HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint",
+        "regpath": r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint",
+        "values": [("RestrictDriverInstallationToAdministrators", 0), ("Restricted", 0), ("TrustedServers", 0)],
+        "needs_spooler": False,
+    },
+]
+COMPAT_BY_ID = {c["id"]: c for c in COMPAT_ITEMS}
+
+
+# --------------------------------------------------------------------------
+# 错误码诊断
+# --------------------------------------------------------------------------
+def _step(text, goto=None, label=None):
+    item = {"text": text}
+    if goto:
+        item["goto"] = goto
+        item["label"] = label or "去处理"
+    return item
+
+
+def diagnose(err_text, hresult=""):
+    text = "%s %s" % (err_text or "", hresult or "")
+    low = text.lower()
+    codes = re.findall(r"0x[0-9a-f]{2,8}", low)
+
+    def has(*targets):
+        for t in targets:
+            tl = t.lower()
+            if tl in codes:
+                return True
+            if tl.replace("0x", "") in [c.replace("0x", "").lstrip("0") for c in codes if c.replace("0x", "").lstrip("0")]:
+                return True
+        return False
+
+    if has("0x0000011b", "0x11b"):
+        return {
+            "code": "0x0000011b", "title": "打印 RPC 隐私认证拦截（主机端不兼容）",
+            "steps": [
+                _step("这是 Win10/11 更新后最常见的共享拦截，问题在主机端，不在客户端。"),
+                _step("到「主机端修复 → 共享兼容性修复」勾选「关闭打印 RPC 隐私认证」并应用（或主机双击 01_主机端修复\\开启LPD和共享.reg）", "host", "打开主机端修复"),
+                _step("重启主机的打印服务（清队列 + 重启 Spooler）后再连。"),
+                _step("如果主机不方便改，直接改走方式 B：IP 直连 9100，绕开共享。", "client", "去 IP 直连"),
+            ],
+        }
+    if has("0x00000709", "0x709"):
+        return {
+            "code": "0x00000709", "title": "连接被拒绝或无法设置默认打印机",
+            "steps": [
+                _step("先确认主机共享名和 IP 没变，在客户端「写入 Windows 凭据」里填主机账号密码再试。", "client", "填凭据"),
+                _step("主机端勾选「允许来宾访问」「服务端不强制 SMB 签名」「客户端不强制 SMB 签名」并应用，然后重启主机打印服务。", "host", "打开主机端修复"),
+                _step("老 HP（1020/1027）走 SMB 经常能连上但打不出，别纠缠，直接改走 9100。", "client", "去 IP 直连"),
+            ],
+        }
+    if has("0x00000bcb", "0xbcb"):
+        return {
+            "code": "0x00000bcb", "title": "无法安装打印机驱动程序",
+            "steps": [
+                _step("主机端没装该型号的完整驱动：主机先装官方驱动再共享，别用系统自带驱动。"),
+                _step("主机端在「共享兼容性修复」里勾选「放宽驱动安装限制」并应用，重启打印服务后重试。", "host", "打开主机端修复"),
+                _step("或者改走方式 B：客户端本地已有驱动，用 IP 直连 9100 添加，不依赖主机下发驱动。", "client", "去 IP 直连"),
+            ],
+        }
+    if has("0x00000bc4", "0xbc4", "0x0000007a"):
+        return {
+            "code": "0x00000bc4", "title": "找不到打印机",
+            "steps": [
+                _step("核对共享名：在主机「本机共享一览」里复制准确的共享名，注意不能带空格。", "host", "查看本机共享"),
+                _step("用「连通探测」测主机 445 是否通。", "probe", "去探测"),
+                _step("都不行就改走 IP 直连 9100。", "client", "去 IP 直连"),
+            ],
+        }
+    if has("0x00000035", "0x80070035", "0x00000040", "0x80070040"):
+        return {
+            "code": "0x00000035", "title": "找不到网络路径 / 网络名不再可用",
+            "steps": [
+                _step("主机是否开机、和客户端在同一网段？先 ping 主机 IP。"),
+                _step("用「连通探测」看 445 是否可达；不通就在主机端放行防火墙 445，并确认网络发现/文件共享已开启。", "probe", "去探测"),
+                _step("主机 445 通但依然失败：改走 IP 直连 9100，彻底绕开 SMB。", "client", "去 IP 直连"),
+            ],
+        }
+    if has("0x00000005", "0x80070005") or "拒绝访问" in (err_text or "") or "access is denied" in low:
+        return {
+            "code": "0x00000005", "title": "拒绝访问（凭据或来宾权限问题）",
+            "steps": [
+                _step("在客户端「写入 Windows 凭据」里填主机的账号密码（主机没有密码时先给账号设密码）。", "client", "填凭据"),
+                _step("主机开启「允许来宾访问」，并检查共享权限里 Guest/Everyone 是否有打印权限。", "host", "打开主机端修复"),
+                _step("还是拒绝访问：直接改走 IP 直连 9100。", "client", "去 IP 直连"),
+            ],
+        }
+    if has("0x00000002", "0x80070002"):
+        return {
+            "code": "0x00000002", "title": "找不到指定的文件（共享名不对）",
+            "steps": [
+                _step("共享名可能拼错、带空格或已被改名；到主机「本机共享一览」复制准确共享名。", "host", "查看本机共享"),
+                _step("重新添加时只填共享名本身，例如 HP1020，不要带 \\\\主机\\ 前缀（工具箱会自动处理）。"),
+            ],
+        }
+    if has("0x0000007c", "0x00000040"):
+        return {
+            "code": "0x0000007c", "title": "网络名已失效或参数错误",
+            "steps": [
+                _step("主机可能已离线或取消了共享；重新共享后再试。"),
+                _step("用「连通探测」确认主机可达后，优先改走 IP 直连 9100。", "client", "去 IP 直连"),
+            ],
+        }
+    if ("server or printer name is invalid" in low or "specified server does not exist" in low
+            or "printer name is invalid" in low or "指定的服务器不存在" in (err_text or "") or "打印机名称无效" in (err_text or "")):
+        return {
+            "code": "0x00000bc4", "title": "找不到共享打印机（共享名或主机名不对）",
+            "steps": [
+                _step("检查共享名：在主机「本机共享一览」里复制准确的共享名，不要带空格或中文标点。", "host", "查看本机共享"),
+                _step("检查主机地址：用「连通探测」确认 445 可达。", "probe", "去探测"),
+                _step("确认主机确实共享了这台打印机，并且当前账号有访问权限。"),
+                _step("都不行：改走 IP 直连 9100。", "client", "去 IP 直连"),
+            ],
+        }
+    return {
+        "code": "", "title": "未能自动识别错误码",
+        "steps": [
+            _step("先看原始报错文本；多数共享问题都能被「主机端兼容修复 + 重启打印服务」解决。", "host", "打开主机端修复"),
+            _step("时间紧就直接改走 IP 直连 9100：不依赖 SMB，跨系统最稳。", "client", "去 IP 直连"),
+            _step("用「连通探测」确认主机 445 / 9100 是否可达。", "probe", "去探测"),
+        ],
+    }
+
+
+# --------------------------------------------------------------------------
+# 业务辅助
+# --------------------------------------------------------------------------
+def tcp_open(host, port, timeout=1.0):
+    t0 = time.time()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, int((time.time() - t0) * 1000)
+    except Exception:
+        return False, None
+
+
+def _ensure_port(ip, port_num, kind, queue):
+    """创建（或复用）打印端口，返回 {ok, portName, reused, error}"""
+    if kind == "lpr":
+        name = "LPR_%s_%s" % (ip, queue)
+        res = run_ps(CREATE_PORT_LPR_PS, env={"PK_IP": ip, "PK_PORTNAME": name, "PK_QUEUE": queue})
+    else:
+        kind = "raw"
+        name = "IP_%s" % ip
+        res = run_ps(CREATE_PORT_RAW_PS, env={"PK_IP": ip, "PK_PORTNUM": str(port_num), "PK_PORTNAME": name})
+    if res.get("ok"):
+        res["kind"] = kind
+        res["portNum"] = 9100 if kind == "raw" and port_num is None else port_num
+    return res
+
+
+def _uuid_token(n=16):
+    return secrets.token_urlsafe(n)
+
+
+# --------------------------------------------------------------------------
+# API 处理函数
+# --------------------------------------------------------------------------
+def api_status(a):
+    res = run_ps(STATUS_PS, timeout=30)
+    if not res.get("ok"):
+        return {"ok": False, "message": "读取本机状态失败", "error": res.get("error"), "data": {}}
+    raw_printers = res.get("printers") if isinstance(res.get("printers"), list) else None
+    pc_raw = int(res.get("printerCount") if res.get("printerCount") is not None else -1)
+    if raw_printers is not None:
+        real_n = len(_real_printers(raw_printers))
+        virt_n = max(0, len(raw_printers) - real_n)
+    else:
+        real_n, virt_n = pc_raw, 0
+    data = {
+        "app": APP_NAME, "version": VERSION, "displayVersion": DISPLAY_VERSION, "admin": bool(res.get("admin")),
+        "os": res.get("os", ""), "osVersion": res.get("osVersion", ""), "build": res.get("build", ""),
+        "arch": res.get("arch", ""), "host": res.get("host", ""), "user": res.get("user", ""),
+        "psver": res.get("psver", ""), "spooler": res.get("spooler") or {}, "queue": int(res.get("queue") or 0),
+        "printerCount": real_n, "realPrinterCount": real_n, "virtualPrinterCount": virt_n,
+        "ips": res.get("ips") or [],
+        "dirs": {"work": WORK_DIR, "drivers": DRIVERS_DIR, "kit": KIT_DEFAULT_DIR, "logs": LOG_DIR, "output": OUTPUT_DIR},
+        "logPath": JOURNAL.path if JOURNAL else "",
+    }
+    return {"ok": True, "message": "状态已刷新", "data": data}
+
+
+def api_overview(a):
+    res = run_ps(OVERVIEW_PS, timeout=75)
+    if not res.get("ok"):
+        return {"ok": False, "message": "全面体检失败", "error": res.get("error")}
+    d = res.get("data") or {}
+    printers = d.get("printers") or []
+    ports = d.get("ports") or []
+    shares = d.get("shares") or []
+    compat = d.get("compat") or {}
+    lpd = d.get("lpd") or {}
+    listen = [str(x) for x in (d.get("listen") or [])]
+    rules = d.get("rules") or []
+    sp = d.get("spooler") or {}
+    adv = []
+
+    def add(level, title, text, page=None, label=None, compat=None):
+        item = {"level": level, "title": title, "text": text}
+        if page:
+            item["goto"] = page
+            item["label"] = label or "去处理"
+        if compat:
+            item["action"] = "compat"
+            item["compatIds"] = list(compat)
+            item["label"] = label or "一键处理"
+        adv.append(item)
+
+    real_printers = _real_printers(printers)
+    shared_printers = [p for p in real_printers if p.get("shared")]
+    net_ports = [p for p in ports if p.get("host")]
+    if shared_printers:
+        role = "host"
+        role_text = "主机端：已共享 %d 台打印机" % len(shared_printers)
+    elif net_ports:
+        role = "client"
+        role_text = "客户端：已配置 %d 个 IP 打印端口" % len(net_ports)
+    else:
+        role = "host"
+        role_text = "单机 / 待配置：还没有共享打印机，也没有 IP 端口"
+
+    if not d.get("admin"):
+        add("warn", "当前不是管理员身份", "停止服务、建端口、改注册表都会失败。请关闭本页，右键 exe 选择「以管理员身份运行」。")
+    if sp.get("status") != "Running":
+        add("err", "打印服务（Spooler）未运行", "任何打印任务都会卡住，先到主机端修复里重启打印服务。", "host", "去修复")
+    if int(d.get("queue") or 0) > 0:
+        add("warn", "队列里有 %d 个卡住的任务" % int(d["queue"]), "文档发不出去、新任务排队不动，先清空队列并重启打印服务。", "host", "去清队列")
+    offline = [p["name"] for p in real_printers if p.get("offline")]
+    if offline:
+        add("warn", "有 %d 台打印机处于脱机" % len(offline), "、".join(offline[:3]) + (" 等" if len(offline) > 3 else "") + "：检查电源/网线，或右键「查看现在正在打印什么」取消「脱机使用打印机」。")
+    c = compat.get("rpc") or {}
+    if c.get("exists") and c.get("value") == 1:
+        add("warn", "打印 RPC 隐私认证处于开启状态", "Win10/11 客户端连本机共享会报 0x0000011b。", compat=[1], label="一键关闭")
+    c = compat.get("guest") or {}
+    if not c.get("exists") or c.get("value") in (0, None):
+        add("info", "未允许来宾访问", "连 Win7 老主机共享的打印机时，可能被「拒绝访问」。", compat=[2], label="一键允许")
+    c = compat.get("pnp") or {}
+    if not c.get("exists") or c.get("value") != 0:
+        add("info", "未放宽驱动安装限制", "连共享时若报 0x00000bcb 或提示「无法安装驱动」。", compat=[5], label="一键放宽")
+    if lpd.get("state") == "Disabled":
+        add("info", "LPD 打印服务未启用", "Linux（UOS / 麒麟 / Deepin / Ubuntu）用 lpd://主机IP/共享名 连本机共享会失败；主机端启用后即可。", "host", "去启用")
+    if shared_printers and "445" not in listen:
+        add("warn", "本机 445 端口没有监听", "共享打印机对客户端不可达；检查 Server 服务与防火墙。", "host", "去放行端口")
+    if shared_printers and not rules:
+        add("info", "防火墙还没放行打印端口", "跨机访问共享需要放行 445 / 515 / 631 / 9100，主机端一键放行即可。", "host", "去放行端口")
+
+    ok_count = len([x for x in adv if x["level"] not in ("warn", "err")])
+    data = dict(d)
+    data["listen"] = listen
+    data["role"] = role
+    data["roleText"] = role_text
+    data["realPrinterCount"] = len(real_printers)
+    data["virtualPrinterCount"] = max(0, len(printers) - len(real_printers))
+    summary = "%d 台真实打印机 · %d 个端口 · %d 个共享 · 队列 %d" % (
+        len(real_printers), len(ports), len(shares), int(d.get("queue") or 0))
+    adv.sort(key=lambda x: {"err": 0, "warn": 1, "info": 2}.get(x["level"], 3))
+    log_info("全面体检：%s；建议 %d 条" % (summary, len(adv)))
+    return {"ok": True, "message": "体检完成：" + summary, "data": data, "advice": adv}
+
+
+def api_probe(a):
+    host = _s(a.get("host"))
+    if not valid_host(host):
+        return {"ok": False, "message": "主机地址不合法", "error": "请输入 IP（如 192.168.1.20）或计算机名，不要带 \\\\ 或空格。"}
+    # ping
+    ping_ok = False
+    ping_ms = None
+    pr = run_exec(["ping", "-n", "1", "-w", "1200", host], timeout=8)
+    if pr["ok"]:
+        ping_ok = True
+    else:
+        m = re.search(r"time[=<]\s*(\d+)ms", pr["out"] or "", re.I)
+        if m:
+            ping_ok = True
+    m = re.search(r"time[=<]\s*(\d+)ms", pr["out"] or "", re.I) or re.search(r"时间[=<]\s*(\d+)\s*ms", pr["out"] or "")
+    if m:
+        ping_ms = int(m.group(1))
+    resolved = []
+    try:
+        for info in socket.getaddrinfo(host, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in resolved:
+                resolved.append(ip)
+    except Exception:
+        pass
+    defs = [(139, "NetBIOS"), (445, "SMB 共享"), (515, "LPD"), (631, "IPP"), (9100, "RAW 直打")]
+    results = []
+    for port, label in defs:
+        opened, ms = tcp_open(host, port, 1.0)
+        results.append({"port": port, "label": label, "open": opened, "ms": ms})
+    opened_ports = {r["port"] for r in results if r["open"]}
+    verdict = []
+    if 9100 in opened_ports:
+        verdict.append({"level": "ok", "title": "9100 可用：优先走 IP 直连（RAW 9100）", "text": "不依赖 SMB 共享，跨系统最稳，老 HP 也适用。", "goto": "client", "label": "去 IP 直连"})
+    if 631 in opened_ports:
+        verdict.append({"level": "ok", "title": "631 可用：支持 IPP 打印", "text": "Windows 可用 IPP 端口；Linux 可用 ipp://主机IP:631/printers/共享名。", "goto": "uos", "label": "查看 Linux 连接卡"})
+    if 515 in opened_ports:
+        verdict.append({"level": "ok", "title": "515 可用：支持 LPD 打印", "text": "Linux（UOS / 麒麟 / Deepin / Ubuntu）走 lpd://主机IP/共享名；Windows 也可建 LPR 端口。", "goto": "uos", "label": "查看 Linux 连接卡"})
+    if 445 in opened_ports:
+        verdict.append({"level": "ok", "title": "445 可用：SMB 共享通道可达", "text": "Windows 客户端可以用「方式 A」加共享打印机；若报 0x0000011b / 709 再按诊断处理。", "goto": "client", "label": "去加共享打印机"})
+    if not opened_ports:
+        verdict.append({"level": "err", "title": "所有打印端口都不可达", "text": "先确认主机开机、和本机在同一网段、主机防火墙放行 445/515/631/9100；也检查主机是否禁用了网络发现。", "goto": "host", "label": "去放行端口"})
+    if 445 not in opened_ports and (9100 in opened_ports or 515 in opened_ports or 631 in opened_ports):
+        verdict.append({"level": "info", "title": "445 不通，但其它通道可用", "text": "SMB 共享（\\\\主机\\共享名）不可用，请直接走 IP 直连 / LPD / IPP，不要浪费时间修 SMB。"})
+    lines = ["Ping：%s%s" % ("通" if ping_ok else "不通", ("（%d ms）" % ping_ms) if ping_ms else "")]
+    for r in results:
+        lines.append("%s %d（%s）%s" % ("开放" if r["open"] else "关闭", r["port"], r["label"], ("  %d ms" % r["ms"]) if r["ms"] is not None else ""))
+    log_info("连通探测 %s：%s" % (host, "；".join(lines)))
+    return {"ok": True, "message": "探测完成：%s" % host, "lines": lines, "advice": verdict,
+            "data": {"host": host, "resolved": resolved, "ping": ping_ok, "pingMs": ping_ms, "ports": results}}
+
+
+def api_drivers(a):
+    res = run_ps(DRIVERS_PS, timeout=45)
+    if not res.get("ok"):
+        return {"ok": False, "message": "读取驱动列表失败", "error": res.get("error")}
+    raw = res.get("items") or []
+    items = _filter_real_drivers(raw)
+    return {"ok": True, "message": "已读取 %d 个可用驱动" % len(items),
+            "data": {"items": items, "hidden": max(0, len(raw) - len(items))}}
+
+
+def api_ports(a):
+    res = run_ps(PORTS_PS, timeout=30)
+    if not res.get("ok"):
+        return {"ok": False, "message": "读取端口列表失败", "error": res.get("error")}
+    items = res.get("items") or []
+    return {"ok": True, "message": "共 %d 个端口" % len(items), "data": {"items": items}}
+
+
+def api_shares(a):
+    res = run_ps(SHARES_PS, timeout=30)
+    if not res.get("ok"):
+        return {"ok": False, "message": "读取共享失败", "error": res.get("error")}
+    return {"ok": True, "message": "共享状态已刷新", "data": {"items": res.get("items") or [], "folders": res.get("folders") or []}}
+
+
+def _stale_check():
+    return None
+
+
+def api_clear_queue(a):
+    res = run_ps(CLEAR_QUEUE_PS, timeout=45)
+    if res.get("ok"):
+        lines = ["停止 Spooler 服务", "清理打印缓存目录：%d 个残留任务已删除" % int(res.get("removed") or 0),
+                 "重新启动 Spooler：%s" % res.get("status")]
+        if int(res.get("before") or 0) == 0:
+            lines[1] = "清理打印缓存目录：原本就没有卡住的任务（已顺带重启服务）"
+        log_ok("清空队列并重启打印服务：删除 %s 个任务，服务 %s" % (res.get("removed"), res.get("status")))
+        return {"ok": True, "message": "打印队列已清空，打印服务运行正常", "lines": lines, "data": res}
+    err = res.get("error") or "未知错误"
+    log_err("清空队列失败：%s" % err)
+    advice = []
+    if "管理员" in err or "Access" in err or "拒绝访问" in err or "0x80070005" in err.lower():
+        advice.append({"level": "err", "title": "权限不足", "text": "请右键 exe 选择「以管理员身份运行」后重试。"})
+    return {"ok": False, "message": "清空队列失败", "error": err, "advice": advice, "data": res}
+
+
+def api_create_port(a):
+    ip = _s(a.get("ip"))
+    port_num = _s(a.get("port")) or "9100"
+    kind = _s(a.get("kind")) or "raw"
+    queue = _s(a.get("queue"))
+    if not valid_ip(ip):
+        return {"ok": False, "message": "IP 地址不合法", "error": "请输入 IPv4 地址，例如 192.168.1.200。"}
+    if kind == "raw" and not valid_port(port_num):
+        return {"ok": False, "message": "端口号不合法", "error": "端口号需在 1-65535 之间，通常填 9100。"}
+    if kind == "lpr" and not valid_queue(queue):
+        return {"ok": False, "message": "LPR 队列名不合法", "error": "队列名即主机的共享名，只允许字母、数字、点、下划线、短横线，且不能有空格。"}
+    if kind == "lpr":
+        res = _ensure_port(ip, 515, "lpr", queue)
+    else:
+        res = _ensure_port(ip, int(port_num), "raw", None)
+    if not res.get("ok"):
+        err = res.get("error") or "未知错误"
+        log_err("创建端口失败：%s" % err)
+        advice = []
+        if res.get("code") == "PORT_NAME_CONFLICT":
+            advice.append({"level": "warn", "title": "端口名冲突", "text": "删掉占用 IP_%s 的旧打印机，或先在「已安装打印机」里移除它，再重试。" % ip})
+        elif "管理员" in err or "拒绝访问" in err or "0x80070005" in str(res.get("hresult", "")).lower():
+            advice.append({"level": "err", "title": "权限不足", "text": "请以管理员身份运行本工具。"})
+        return {"ok": False, "message": "创建端口失败", "error": err, "advice": advice, "data": res}
+    pname = res.get("portName") or ""
+    if res.get("reused"):
+        msg = "已有可用的%s端口 %s，直接复用" % ("LPR" if kind == "lpr" else " RAW ", pname)
+        lines = ["检测到指向这台主机/端口的既有端口，无需重复创建。"]
+    else:
+        msg = "%s端口 %s 创建成功" % ("LPR " if kind == "lpr" else " RAW ", pname)
+        lines = ["目标：%s%s" % (ip, "" if kind == "lpr" else ":" + str(port_num)),
+                 "协议：%s" % ("LPR（队列 %s）" % queue if kind == "lpr" else "RAW / TCP"),
+                 "下一步：到「Windows 客户端 → 方式 B」选这个 IP 直接添加打印机，或手动添加本地打印机时选该端口。"]
+    log_ok("创建端口：%s（复用=%s）" % (pname, bool(res.get("reused"))))
+    if not res.get("reused"):
+        ledger_add("port", "创建打印端口：%s" % pname, "指向 %s" % ip, {"port": pname})
+    return {"ok": True, "message": msg, "lines": lines, "data": {"portName": pname, "reused": bool(res.get("reused")), "kind": kind}}
+
+
+def api_add_ip_printer(a):
+    ip = _s(a.get("ip"))
+    port_num = _s(a.get("port")) or "9100"
+    kind = _s(a.get("kind")) or "raw"
+    queue = _s(a.get("queue"))
+    pname = _s(a.get("name"))
+    driver = _s(a.get("driver"))
+    if not valid_ip(ip):
+        return {"ok": False, "message": "IP 地址不合法", "error": "请输入 IPv4 地址，例如 192.168.1.200。"}
+    if kind == "raw" and not valid_port(port_num):
+        return {"ok": False, "message": "端口号不合法", "error": "端口号需在 1-65535 之间，通常填 9100。"}
+    if kind == "lpr" and not valid_queue(queue):
+        return {"ok": False, "message": "LPR 队列名不合法", "error": "队列名即主机的共享名（无空格、无中文标点）。"}
+    if not pname:
+        pname = "IP_%s" % ip
+    if not valid_printer_name(pname):
+        return {"ok": False, "message": "打印机名称不合法", "error": "名称不能包含 \\ / : * ? \" < > | 或结尾空格。"}
+    if not driver:
+        return {"ok": False, "message": "请选择驱动", "error": "先从下拉列表选一个本机已安装的驱动；列表里没有就去「驱动仓库」装。"}
+
+    step1 = _ensure_port(ip, int(port_num), "lpr", queue) if kind == "lpr" else _ensure_port(ip, int(port_num), "raw", None)
+    if not step1.get("ok"):
+        err = step1.get("error") or "创建端口失败"
+        log_err("添加 IP 打印机失败（建端口）：%s" % err)
+        return {"ok": False, "message": "创建端口失败，未添加打印机", "error": err, "data": step1}
+    port_name = step1.get("portName")
+
+    res = run_ps(ADD_IP_PRINTER_PS, env={"PK_PNAME": pname, "PK_DRIVER": driver, "PK_PORTNAME": port_name})
+    if res.get("ok"):
+        lines = ["打印机：%s" % res.get("name"),
+                 "端口：%s（指向 %s）" % (res.get("port"), ip),
+                 "驱动：%s" % res.get("driver"),
+                 "状态：%s" % res.get("status")]
+        log_ok("添加 IP 打印机成功：%s -> %s（%s）" % (res.get("name"), port_name, driver))
+        ledger_add("printer", "添加打印机：%s" % (res.get("name") or ""),
+                   "端口 %s（%s）" % (port_name, driver), {"name": res.get("name") or "", "port": port_name})
+        return {"ok": True, "message": "打印机已添加：%s" % res.get("name"), "lines": lines,
+                "advice": [{"level": "info", "title": "下一步", "text": "右键该打印机 →「打印机属性」→「打印测试页」，能出纸即完成。若乱码，换成 PCL6 驱动重试。"}],
+                "data": {"printer": res, "port": port_name}}
+    err = res.get("error") or "未知错误"
+    code = res.get("code") or ""
+    log_err("添加 IP 打印机失败：%s" % err)
+    advice = []
+    if code == "EXISTS":
+        advice.append({"level": "warn", "title": "同名打印机已存在", "text": "换一个打印机名称，或先在 Windows 设置里删掉旧的那台。"})
+    elif code == "NO_DRIVER":
+        advice.append({"level": "warn", "title": "驱动未安装", "text": "把驱动包放进「驱动仓库」，先在「驱动仓库」页安装 .inf，再回来选驱动。", "goto": "drivers", "label": "去驱动仓库"})
+    elif code == "NO_PORT":
+        advice.append({"level": "warn", "title": "端口不存在", "text": "回到「主机端修复」先创建 9100 端口再添加。", "goto": "host", "label": "去建端口"})
+    diag = diagnose(err, res.get("hresult") or "")
+    advice.insert(0, {"level": "err", "title": "系统返回：%s" % diag["title"], "text": "原始报错：%s" % err, "steps": diag["steps"]})
+    return {"ok": False, "message": "添加打印机失败", "error": err, "advice": advice, "data": {"diagnosis": diag}}
+
+
+def api_add_share_printer(a):
+    host = _s(a.get("host"))
+    share = _s(a.get("share"))
+    # 容错：允许直接粘 \\host\share 或 \\host\share\
+    raw = host + "\\" + share if share else host
+    raw = raw.strip().strip("\\")
+    if "\\" in raw:
+        parts = [p for p in raw.split("\\") if p]
+        if len(parts) >= 2:
+            host, share = parts[0], parts[1]
+        elif len(parts) == 1:
+            host = parts[0]
+    if not valid_host(host):
+        return {"ok": False, "message": "主机地址不合法", "error": "请输入主机 IP 或计算机名，例如 192.168.1.10。"}
+    if not share or not valid_share(share):
+        return {"ok": False, "message": "共享名不合法", "error": "共享名不能为空、不能带空格或 \\ / : * ? \" < > |。主机的共享名可在「主机端修复 → 本机共享一览」里查看。"}
+    opened, ms = tcp_open(host, 445, 1.2)
+    if not opened:
+        diag = {"code": "445", "title": "主机的 445 端口不可达", "steps": [
+            _step("确认主机开机、和本机在同一网络；先 ping %s。" % host),
+            _step("在主机端放行防火墙 445 / 515 / 631 / 9100，并确认主机已开启文件与打印机共享。", "host", "打开主机端修复"),
+            _step("主机 445 被策略封了？改走 IP 直连 9100，不依赖共享。", "client", "去 IP 直连"),
+        ]}
+        log_err("连接共享打印机失败：%s:445 不可达" % host)
+        return {"ok": False, "message": "无法连接主机：445 端口不通", "error": "TCP 445 连接失败（%s）" % host,
+                "advice": [{"level": "err", "title": diag["title"], "text": "SMB 共享走的就是 445，端口不通时后面都不用试。", "steps": diag["steps"]}],
+                "data": {"diagnosis": diag}}
+    res = run_ps(ADD_SHARE_PRINTER_PS, timeout=60, env={"PK_HOST": host, "PK_SHARE": share})
+    if res.get("ok"):
+        conn = res.get("connection") or "\\\\%s\\%s" % (host, share)
+        if res.get("already"):
+            lines = ["已存在指向 %s 的连接：%s" % (conn, res.get("name"))]
+            msg = "打印机已连接过，无需重复添加"
+        else:
+            lines = ["连接：%s" % conn, "打印机：%s" % res.get("name"), "驱动：%s" % res.get("driver")]
+            msg = "共享打印机已添加：%s" % res.get("name")
+        log_ok("添加共享打印机成功：%s（%s）" % (res.get("name"), conn))
+        if not res.get("already"):
+            ledger_add("printer", "添加共享打印机：%s" % (res.get("name") or ""), "连接 %s" % conn,
+                       {"name": res.get("name") or "", "port": conn})
+        return {"ok": True, "message": msg, "lines": lines,
+                "advice": [{"level": "info", "title": "下一步", "text": "右键该打印机 →「打印机属性」→「打印测试页」。连上但打不出：别修了，改走 9100 直连。", "goto": "client", "label": "去 IP 直连"}],
+                "data": res}
+    err = res.get("error") or "未知错误"
+    diag = diagnose(err, res.get("hresult") or "")
+    log_err("添加共享打印机失败：%s" % err)
+    adv = [{"level": "err", "title": diag["title"], "text": "原始报错：%s" % err, "steps": diag["steps"]}]
+    return {"ok": False, "message": "添加共享打印机失败", "error": err, "advice": adv, "data": {"diagnosis": diag}}
+
+
+def api_set_credential(a):
+    host = _s(a.get("host"))
+    user = _s(a.get("user"))
+    pwd = _s(a.get("pass"))
+    mode = _s(a.get("mode")) or "add"
+    if not valid_host(host):
+        return {"ok": False, "message": "主机地址不合法", "error": "先用「测试 445」确认主机地址，例如 192.168.1.10。"}
+    if mode == "delete":
+        res = run_exec(["cmdkey", "/delete:" + host], timeout=20)
+        if res["ok"]:
+            log_ok("已清除 %s 的 Windows 凭据" % host)
+            return {"ok": True, "message": "已清除 %s 的已保存凭据" % host}
+        return {"ok": False, "message": "清除凭据失败", "error": res["out"] or res["err"] or "系统里可能没有保存过该主机的凭据"}
+    if not user or not pwd:
+        return {"ok": False, "message": "账号和密码都要填", "error": "主机账号和密码用于 SMB 认证；主机没有密码时先在主机给该账号设一个密码。"}
+    res = run_exec(["cmdkey", "/add:" + host, "/user:" + user, "/pass:" + pwd], timeout=20)
+    # 不记录密码
+    if res["ok"]:
+        log_ok("已写入 Windows 凭据：主机 %s，账号 %s（密码不落日志）" % (host, user))
+        return {"ok": True, "message": "凭据已写入 Windows 凭据管理器", "lines": ["目标：%s" % host, "账号：%s" % user, "现在可以回到「方式 A」点击添加共享打印机。"]}
+    log_err("写入凭据失败：%s" % (res["out"] or res["err"]))
+    return {"ok": False, "message": "写入凭据失败", "error": (res["out"] or res["err"] or "cmdkey 返回错误")[:400]}
+
+
+def api_host_compat(a):
+    ids = a.get("items") or []
+    chosen = []
+    for i in ids:
+        try:
+            i = int(i)
+        except Exception:
+            continue
+        if i in COMPAT_BY_ID and COMPAT_BY_ID[i] not in chosen:
+            chosen.append(COMPAT_BY_ID[i])
+    if not chosen:
+        return {"ok": False, "message": "没有勾选任何修复项", "error": "这些改动会降低 SMB 安全等级，必须由你逐项主动勾选后才会执行。"}
+
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    bdir = os.path.join(BACKUP_DIR, stamp)
+    os.makedirs(bdir, exist_ok=True)
+    exported = {}
+    blocked = set()
+    lines = []
+    for it in chosen:
+        rp = it["regpath"]
+        if rp in exported:
+            continue
+        q = run_exec(["reg", "query", rp], timeout=20)
+        if not q["ok"]:
+            exported[rp] = ""
+            lines.append("注册表项尚不存在，无需备份：%s" % rp)
+            continue
+        fn = os.path.join(bdir, it["key"] + ".reg")
+        r = run_exec(["reg", "export", rp, fn, "/y"], timeout=30)
+        if r["ok"] and os.path.exists(fn):
+            exported[rp] = fn
+            lines.append("已备份：%s -> %s" % (rp, fn))
+        else:
+            exported[rp] = ""
+            blocked.add(rp)
+            lines.append("备份失败，本项不修改：%s（%s）" % (rp, (r["out"] or r["err"] or "reg export 报错")[:120]))
+
+    results = []
+    need_spooler = False
+    for it in chosen:
+        item_ok = False
+        item_err = ""
+        if it["regpath"] in blocked:
+            item_err = "注册表备份失败，为确保可回退，本项未做修改"
+        else:
+            item_ok = True
+            for (nm, val) in it["values"]:
+                res = run_ps(SET_REG_PS, env={"PK_REG_PATH": it["path"], "PK_REG_NAME": nm, "PK_REG_VAL": str(val)})
+                if not res.get("ok"):
+                    item_ok = False
+                    item_err = res.get("error") or "写入失败"
+                    break
+        if item_ok:
+            lines.append("已写入：%s（%s = %s）" % (it["title"], " / ".join("%s=%s" % (n, v) for n, v in it["values"]), "已验证"))
+            log_ok("兼容修复[%d] %s 已写入" % (it["id"], it["title"]))
+        else:
+            lines.append("失败：%s -> %s" % (it["title"], item_err))
+            log_err("兼容修复[%d] %s 失败：%s" % (it["id"], it["title"], item_err))
+        if it["needs_spooler"]:
+            need_spooler = True
+        results.append({"id": it["id"], "title": it["title"], "ok": item_ok, "error": item_err})
+
+    ok_n = len([r for r in results if r["ok"]])
+    adv = []
+    if need_spooler and ok_n:
+        adv.append({"level": "info", "title": "让第 1 项生效", "text": "关闭 RPC 隐私认证后需要重启打印服务，回到「主机端修复」点一次「清空队列并重启服务」即可。", "goto": "host", "label": "去重启服务"})
+    adv.append({"level": "info", "title": "如何回退", "text": "备份目录：%s。需要还原时双击对应 .reg 文件，再重启一次打印服务。" % bdir})
+    if ok_n:
+        ledger_add("compat", "共享兼容性设置（%d 项）" % ok_n, "备份目录：%s" % bdir,
+                   {"backupDir": bdir, "ids": [r["id"] for r in results if r["ok"]]})
+    if ok_n == len(results):
+        return {"ok": True, "message": "兼容性修复已应用（%d/%d 项）" % (ok_n, len(results)), "lines": lines, "advice": adv,
+                "data": {"items": results, "backupDir": bdir, "needSpooler": need_spooler}}
+    return {"ok": False, "message": "部分修复项写入失败（成功 %d/%d）" % (ok_n, len(results)), "lines": lines, "advice": adv,
+            "data": {"items": results, "backupDir": bdir, "needSpooler": need_spooler}}
+
+
+def api_enable_lpd(a):
+    res = run_ps(LPD_PS, timeout=300)
+    if not res.get("ok"):
+        err = res.get("error") or "未知错误"
+        log_err("启用 LPD 失败：%s" % err)
+        adv = []
+        if "elevation" in err.lower() or "管理员" in err or "拒绝访问" in err:
+            adv.append({"level": "err", "title": "权限不足", "text": "启用 Windows 功能必须管理员权限，请右键 exe「以管理员身份运行」。"})
+        return {"ok": False, "message": "启用 LPD 服务失败", "error": err, "advice": adv}
+    states = res.get("states") or []
+    changed = res.get("changed") or []
+    state_lines = []
+    for s in states:
+        nm = s.get("name", "")
+        label = "LPD 服务（lpd://）" if nm == "Print-Services-For-Unix" else nm
+        state_lines.append("%s：%s" % (label, "已启用" if s.get("state") == "Enabled" else s.get("state")))
+    lines = []
+    restart_needed = False
+    failed = []
+    for c in changed:
+        if c.get("ok"):
+            if c.get("restart"):
+                restart_needed = True
+            lines.append("本次新启用：%s" % c.get("name"))
+        else:
+            failed.append(c)
+            lines.append("启用失败：%s -> %s" % (c.get("name"), c.get("error")))
+    lines += state_lines
+    lpd_on = any(s.get("name") == "Print-Services-For-Unix" and s.get("state") == "Enabled" for s in states)
+    if not changed and lpd_on:
+        log_info("LPD 服务已处于启用状态")
+        return {"ok": True, "message": "LPD 服务已经是启用状态", "lines": lines, "data": res}
+    if failed and not lpd_on:
+        log_err("启用 LPD 失败：%s" % (failed[0].get("error") or ""))
+        return {"ok": False, "message": "LPD 服务启用失败", "error": failed[0].get("error") or "系统未返回原因", "lines": lines, "data": res}
+    if lpd_on:
+        log_ok("LPD 服务已启用%s" % ("（需要重启）" if restart_needed else ""))
+        if changed:
+            ledger_add("lpd", "启用 LPD 打印服务", "Windows 可选功能 Print-Services-For-*", {"features": [c.get("name") for c in changed if c.get("ok")]})
+        adv = [{"level": "info", "title": "下一步", "text": "回到「主机端修复」重启一次打印服务；Linux 侧按 lpd://主机IP/共享名 添加。", "goto": "uos", "label": "查看 Linux 连接卡"}]
+        if restart_needed:
+            adv.insert(0, {"level": "warn", "title": "系统提示需要重启", "text": "建议重启主机后再让 Linux 客户端连接，否则 515 可能还没监听。"})
+        return {"ok": True, "message": "LPD 服务已启用", "lines": lines, "advice": adv, "data": res}
+    return {"ok": False, "message": "未找到可用的 LPD 功能", "error": "系统里没有找到 Print-Services-For-Unix 功能，可能被精简过。", "lines": lines}
+
+
+FIREWALL_RULES = [("PrintKit-SMB445", "445"), ("PrintKit-LPD515", "515"), ("PrintKit-IPP631", "631"), ("PrintKit-TCP9100", "9100")]
+
+
+def api_firewall(a):
+    lines = []
+    ok_n = 0
+    for name, port in FIREWALL_RULES:
+        run_exec(["netsh", "advfirewall", "firewall", "delete", "rule", "name=" + name], timeout=20)
+        res = run_exec(["netsh", "advfirewall", "firewall", "add", "rule", "name=" + name, "dir=in", "action=allow",
+                        "protocol=TCP", "localport=" + port], timeout=20)
+        if res["ok"]:
+            ok_n += 1
+            lines.append("已放行 TCP %s（规则 %s）" % (port, name))
+        else:
+            lines.append("放行 TCP %s 失败：%s" % (port, (res["out"] or res["err"] or "netsh 报错")[:200]))
+    if ok_n == len(FIREWALL_RULES):
+        log_ok("防火墙已放行 445 / 515 / 631 / 9100")
+        ledger_add("firewall", "放行防火墙打印端口", "规则：" + " / ".join(n for n, _ in FIREWALL_RULES),
+                   {"rules": [n for n, _ in FIREWALL_RULES]})
+        return {"ok": True, "message": "防火墙已放行 4 个打印端口", "lines": lines,
+                "advice": [{"level": "info", "title": "说明", "text": "只新增入站 TCP 放行规则（PrintKit-*），不改动现有防火墙策略。若防火墙处于关闭状态，这些规则同样无害。"}]}
+    log_err("防火墙放行部分失败（%d/%d）" % (ok_n, len(FIREWALL_RULES)))
+    return {"ok": False, "message": "防火墙放行未全部成功（%d/%d）" % (ok_n, len(FIREWALL_RULES)), "lines": lines,
+            "error": "请确认以管理员身份运行；若公司策略接管了防火墙，需要改用组策略放行。"}
+
+
+def api_spooler_auto(a):
+    res = run_ps(SPOOLER_AUTO_PS, timeout=30)
+    if res.get("ok"):
+        log_ok("Spooler 已设为自动启动并运行")
+        return {"ok": True, "message": "打印服务已设为自动启动", "lines": ["启动类型：%s" % res.get("startType"), "当前状态：%s" % res.get("status")]}
+    return {"ok": False, "message": "设置打印服务失败", "error": res.get("error") or "未知错误"}
+
+
+def api_printers(a):
+    res = run_ps(PRINTERS_PS, timeout=30)
+    if not res.get("ok"):
+        return {"ok": False, "message": "读取本机打印机失败", "error": res.get("error")}
+    return {"ok": True, "data": {"items": res.get("items") or []}}
+
+
+def api_share_printer(a):
+    printer = _s(a.get("printer"))
+    share = _s(a.get("share"))
+    if not printer or not valid_printer_name(printer):
+        return {"ok": False, "message": "打印机名称不合法", "error": "请选择本机已安装的打印机。"}
+    if not share or not valid_share(share):
+        return {"ok": False, "message": "共享名不合法", "error": "共享名不能为空、不能带空格或 \\ / : * ? \" < > |。"}
+    if re.search(r"[^\x20-\x7e]", share):
+        return {"ok": False, "message": "共享名请只用英文和数字", "error": "共享名里有中文时老系统、Linux 容易连不上，改成例如 HP1020 再试。"}
+    res = run_ps(SHARE_PRINTER_PS, timeout=40, env={"PK_PNAME": printer, "PK_SHARE": share})
+    if res.get("ok"):
+        log_ok("共享打印机：%s -> 共享名 %s" % (printer, share))
+        ledger_add("share", "共享打印机：%s" % printer, "共享名 %s" % share, {"printer": printer, "share": share})
+        return {"ok": True, "message": "已共享：%s（共享名 %s）" % (res.get("name"), res.get("shareName")), "data": res}
+    err = res.get("error") or "未知错误"
+    log_err("共享打印机失败：%s" % err)
+    return {"ok": False, "message": "共享打印机失败", "error": err}
+
+
+def is_admin():
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _local_ipv4s():
+    ips = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if valid_ip(ip) and not ip.startswith(("127.", "169.254.")) and ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    for target in (("10.255.255.255", 1), ("192.168.255.255", 1)):
+        try:
+            sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sk.connect(target)
+            ip = sk.getsockname()[0]
+            sk.close()
+            if valid_ip(ip) and not ip.startswith(("127.", "169.254.")) and ip not in ips:
+                ips.append(ip)
+        except Exception:
+            pass
+    return ips
+
+
+def api_discover(a):
+    """扫描本机所在 /24 网段，找出开着 445 / 9100 / 515 的电脑（帮普通用户找主机）。"""
+    if not IS_WINDOWS:
+        return {"ok": False, "message": "仅支持 Windows", "error": "仅支持 Windows"}
+    local = _local_ipv4s()
+    nets = []
+    for ip in local:
+        base = ".".join(ip.split(".")[:3])
+        if base not in nets:
+            nets.append(base)
+    nets = nets[:2]
+    if not nets:
+        return {"ok": False, "message": "没有找到本机局域网地址", "error": "请确认这台电脑已经连上 Wi-Fi 或插好网线。"}
+    targets = []
+    for base in nets:
+        for i in range(1, 255):
+            ip = "%s.%d" % (base, i)
+            if ip not in local:
+                targets.append(ip)
+
+    def probe(task):
+        ip, port = task
+        ok, _ = tcp_open(ip, port, 0.32)
+        return (ip, port) if ok else None
+
+    tasks = [(ip, port) for ip in targets for port in (445, 9100, 515)]
+    found = {}
+    try:
+        with ThreadPoolExecutor(max_workers=192) as pool:
+            for hit in pool.map(probe, tasks):
+                if hit:
+                    found.setdefault(hit[0], []).append(hit[1])
+    except Exception as exc:
+        return {"ok": False, "message": "扫描局域网失败", "error": str(exc)}
+    items = []
+    for ip in sorted(found, key=lambda x: tuple(int(n) for n in x.split("."))):
+        items.append({"ip": ip, "ports": sorted(found[ip])})
+    log_info("局域网扫描（%s）：发现 %d 台候选主机" % (", ".join(nets) + ".0/24", len(items)))
+    return {"ok": True, "message": "扫描完成，发现 %d 台候选主机" % len(items),
+            "data": {"items": items, "local": local, "scanned": len(targets)}}
+
+
+def api_remote_shares(a):
+    """用 net view 读取远程主机上的共享名（共享文件夹和共享打印机都能列出来）。"""
+    host = _s(a.get("host"))
+    if not valid_host(host):
+        return {"ok": False, "message": "主机地址不合法", "error": "请输入对方电脑的 IP 或计算机名。"}
+    res = run_exec(["net", "view", "\\\\" + host], timeout=18)
+    raw = res["out"] if res["ok"] else ""
+    shares = []
+    for line in raw.splitlines():
+        t = line.strip()
+        if not t or t.startswith("-") or t.startswith("\\\\"):
+            continue
+        low = t.lower()
+        if ("共享名" in t or "share name" in low or "成功" in t or "completed" in low
+                or "命令" in t or t.startswith("在 ") or "共享资源" in t):
+            continue
+        tok = t.split()[0]
+        if not tok or tok.endswith("$"):
+            continue
+        if not re.match(r'^[^\s\\/:*?"<>|]+$', tok):
+            continue
+        if tok.lower() in ("disk", "print", "ipc", "打印机", "磁盘"):
+            continue
+        if tok not in shares:
+            shares.append(tok)
+    if shares:
+        log_info("读取远程共享 %s：%s" % (host, "、".join(shares)))
+        return {"ok": True, "message": "读到 %d 个共享名" % len(shares), "data": {"items": shares}}
+    err = (res["out"] or res["err"] or "对方电脑没有返回共享列表").strip()[:260]
+    return {"ok": False, "message": "没读到对方的共享列表", "error": err, "data": {"items": []}}
+
+
+def api_test_page(a):
+    name = _s(a.get("name"))
+    if not name or not valid_printer_name(name):
+        return {"ok": False, "message": "打印机名称不合法", "error": "请选择本机已安装的打印机。"}
+    res = run_exec(["rundll32.exe", "printui.dll,PrintUIEntry", "/k", "/n", name], timeout=30)
+    if res["ok"]:
+        log_ok("已发送测试页：%s" % name)
+        return {"ok": True, "message": "测试页已发出：%s" % name}
+    return {"ok": False, "message": "测试页发送失败", "error": (res["out"] or res["err"] or "系统拒绝")[:280]}
+
+
+def _restart_spooler_step():
+    r1 = api_spooler_auto({})
+    r2 = api_clear_queue({})
+    if r1.get("ok") and r2.get("ok"):
+        return {"ok": True, "message": "打印服务已重启，队列已清空", "lines": r2.get("lines") or []}
+    return {"ok": False, "message": r2.get("message") or r1.get("message") or "重启失败",
+            "error": r2.get("error") or r1.get("error") or "打印服务未能启动"}
+
+
+def api_host_prepare(a):
+    """主机端一键配置：共享 + 兼容 + LPD + 防火墙 + 重启服务，逐步返回结果。"""
+    if not is_admin():
+        return {"ok": False, "message": "需要管理员权限", "data": {"admin": False, "steps": []},
+                "error": "当前不是管理员权限。请关闭程序，重新双击运行，在弹窗里点「是」。"}
+    printer = _s(a.get("printer"))
+    share = _s(a.get("share"))
+    want_compat = a.get("compat", True) is not False
+    steps = []
+
+    def add_step(key, title, r):
+        steps.append({"key": key, "title": title, "ok": bool(r.get("ok")),
+                      "message": r.get("message") or "", "error": (r.get("error") or "")[:400],
+                      "lines": (r.get("lines") or [])[:4]})
+        return r
+
+    if printer and share:
+        add_step("share", "共享打印机「%s」" % printer, api_share_printer({"printer": printer, "share": share}))
+    if want_compat:
+        add_step("compat", "兼容设置（改前自动备份注册表）", api_host_compat({"items": [1, 2, 3, 4, 5]}))
+    add_step("lpd", "启用 LPD 服务（Linux / 旧系统要用）", api_enable_lpd({}))
+    add_step("firewall", "防火墙放行打印端口", api_firewall({}))
+    add_step("restart", "重启打印服务", _restart_spooler_step())
+
+    ok_n = sum(1 for x in steps if x["ok"])
+    critical = [x for x in steps if x["key"] in ("share", "compat", "restart")]
+    critical_ok = all(x["ok"] for x in critical) if critical else ok_n > 0
+    hostname = os.environ.get("COMPUTERNAME") or socket.gethostname()
+    if critical_ok and ok_n == len(steps):
+        msg = "配置完成，全部 %d 项成功" % len(steps)
+    elif critical_ok:
+        msg = "主要配置已完成（%d/%d 项成功，其余见下方）" % (ok_n, len(steps))
+    else:
+        msg = "有关键步骤没成功，请看下方红色项"
+    log_info("主机一键配置：" + msg)
+    return {"ok": critical_ok, "message": msg, "data": {
+        "steps": steps, "admin": True, "ips": _local_ipv4s(), "host": hostname,
+        "share": share, "printer": printer,
+    }}
+
+
+# --------------------------------------------------------------------------
+# 修改台账（v1.2）：记录本工具对系统做过的改动，可查、可还原
+# --------------------------------------------------------------------------
+def _ledger_load():
+    try:
+        with open(LEDGER_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, list):
+            return data
+    except Exception:
+        pass
+    return []
+
+
+def _ledger_save(items):
+    try:
+        tmp = LEDGER_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(items, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, LEDGER_PATH)
+    except Exception:
+        pass
+
+
+def ledger_add(kind, title, detail="", data=None):
+    items = _ledger_load()
+    nid = 1 + max([int(x.get("id") or 0) for x in items] or [0])
+    items.append({"id": nid, "kind": kind, "title": title, "detail": detail,
+                  "time": time.strftime("%Y-%m-%d %H:%M:%S"), "data": data or {}})
+    _ledger_save(items)
+    return nid
+
+
+def api_ledger(a):
+    items = _ledger_load()
+    items.sort(key=lambda x: int(x.get("id") or 0), reverse=True)
+    return {"ok": True, "message": "本程序对系统做过的修改：%d 项" % len(items),
+            "data": {"items": items, "path": LEDGER_PATH}}
+
+
+def api_restore(a):
+    scope = _s(a.get("scope"))
+    ids = a.get("ids") or []
+    items = _ledger_load()
+    if scope == "safe":
+        targets = [x for x in items if x.get("kind") in ("firewall", "compat")]
+    elif ids:
+        want = set()
+        for i in ids:
+            try:
+                want.add(int(i))
+            except Exception:
+                pass
+        targets = [x for x in items if int(x.get("id") or 0) in want]
+    else:
+        return {"ok": False, "message": "没有选择要还原的项目", "error": "请指定要还原哪几项修改。"}
+    if not targets:
+        return {"ok": True, "message": "没有需要还原的项目", "lines": ["记录里没有对应的修改。"]}
+
+    results = []
+    done_ids = set()
+    for it in targets:
+        kind = it.get("kind") or ""
+        data = it.get("data") or {}
+        ok = False
+        lines = []
+        msg = ""
+        if kind == "firewall":
+            names = data.get("rules") or [n for n, _ in FIREWALL_RULES]
+            ok = True
+            for name in names:
+                r = run_exec(["netsh", "advfirewall", "firewall", "delete", "rule", "name=" + name], timeout=20)
+                lines.append(("已删除规则 %s" % name) if r["ok"] else ("规则 %s 不存在或删除失败" % name))
+            msg = "已移除本工具添加的防火墙规则"
+        elif kind == "compat":
+            bdir = data.get("backupDir") or ""
+            files = []
+            if bdir and os.path.isdir(bdir):
+                files = [os.path.join(bdir, f) for f in sorted(os.listdir(bdir)) if f.lower().endswith(".reg")]
+            if not files:
+                msg = "找不到注册表备份，无法还原这项"
+                lines.append("备份目录：%s" % (bdir or "（未记录）"))
+            else:
+                for f in files:
+                    r = run_exec(["reg", "import", f], timeout=30)
+                    lines.append("还原 %s：%s" % (os.path.basename(f), "成功" if r["ok"] else (r["out"] or r["err"])[:100]))
+                rs = _restart_spooler_step()
+                lines += rs.get("lines") or []
+                ok = bool(rs.get("ok"))
+                msg = "已还原为改动前的注册表并重启打印服务" if ok else (rs.get("error") or "还原后重启打印服务失败")
+        elif kind == "share":
+            pn = data.get("printer") or ""
+            r = run_ps(UNSHARE_PS, timeout=40, env={"PK_PNAME": pn})
+            ok = bool(r.get("ok"))
+            msg = r.get("message") or ("已取消共享：%s" % pn) if ok else (r.get("error") or "取消共享失败")
+        elif kind == "printer":
+            pn = data.get("name") or ""
+            r = run_ps(REMOVE_PRINTER_PS, timeout=40, env={"PK_PNAME": pn})
+            ok = bool(r.get("ok"))
+            msg = r.get("message") or ("已移除打印机：%s" % pn) if ok else (r.get("error") or "移除打印机失败")
+            if ok and data.get("port"):
+                r2 = run_ps(REMOVE_PORT_PS, timeout=30, env={"PK_PORTNAME": data.get("port") or ""})
+                if r2.get("ok"):
+                    lines.append(r2.get("message") or "端口已移除")
+        elif kind == "port":
+            r = run_ps(REMOVE_PORT_PS, timeout=30, env={"PK_PORTNAME": data.get("port") or ""})
+            ok = bool(r.get("ok"))
+            msg = r.get("message") or "端口已移除" if ok else (r.get("error") or "移除端口失败")
+        elif kind in ("lpd", "driver"):
+            ok = True
+            msg = "这项属于 Windows 自身（驱动/系统功能），不自动卸载；如确需撤销请到 Windows 设置里处理"
+            lines.append("程序只负责告知：%s" % (it.get("title") or ""))
+        else:
+            msg = "未知的修改类型，请手动处理"
+        results.append({"id": it.get("id"), "kind": kind, "title": it.get("title") or "",
+                        "ok": ok, "message": msg, "lines": lines})
+        if ok and kind not in ("lpd", "driver"):
+            done_ids.add(it.get("id"))
+    remaining = [x for x in items if x.get("id") not in done_ids]
+    if done_ids:
+        _ledger_save(remaining)
+    all_ok = all(r["ok"] for r in results)
+    log_info("还原修改：%d 项，成功 %d" % (len(results), len([r for r in results if r["ok"]])))
+    out_lines = []
+    for r in results:
+        out_lines.append(("✓ " if r["ok"] else "✕ ") + (r["title"] or "") + " -> " + (r["message"] or ""))
+        out_lines.extend(r.get("lines") or [])
+    return {"ok": all_ok, "message": "还原完成：%d/%d 项成功" % (len([r for r in results if r["ok"]]), len(results)),
+            "lines": out_lines, "data": {"results": results}}
+
+
+# --------------------------------------------------------------------------
+# S1 本机打印机检测与一键修复（v1.2 第一情况）
+# --------------------------------------------------------------------------
+VIRTUAL_PRINTER_RE = re.compile(
+    r"(microsoft print to pdf|microsoft xps|xps document writer|onenote|fax|send to|导出为wps|wps pdf|"
+    r"adobe pdf|kingsoft virtual|virtual printer|pdf24|foxit|cute ?pdf|nova ?pdf|bullzip|nitro ?pdf|primopdf|"
+    r"pdfcreator|print to pdf|document image writer|software printer driver|^pdf$)", re.I)
+GENERIC_DRIVER_RE = re.compile(
+    r"(microsoft enhanced point and print|microsoft enhanced point|microsoft software printer driver)", re.I)
+BRAND_MAP = [("hewlett", "HP"), ("laserjet", "HP"), ("deskjet", "HP"), ("officejet", "HP"), ("hp", "HP"),
+             ("pantum", "Pantum"), ("奔图", "Pantum"), ("brother", "Brother"), ("兄弟", "Brother"),
+             ("canon", "Canon"), ("佳能", "Canon"), ("epson", "Epson"), ("爱普生", "Epson"),
+             ("lenovo", "Lenovo"), ("联想", "Lenovo"), ("xerox", "Xerox"), ("samsung", "Samsung"),
+             ("ricoh", "Ricoh"), ("kyocera", "Kyocera"), ("lexmark", "Lexmark")]
+BAD_PRINTER_STATUS = ("Offline", "Error", "Paused", "PaperJam", "PaperOut", "PaperProblem", "NoToner",
+                      "DoorOpen", "UserIntervention", "OutputBinFull", "ServerOffline", "ServerError",
+                      "ServerUnknown", "NotAvailable", "PrinterIsManualFeedRequired")
+
+
+def _is_virtual_printer(p):
+    nm = str(p.get("name") or "")
+    dr = str(p.get("driver") or "")
+    pt = str(p.get("port") or "")
+    if VIRTUAL_PRINTER_RE.search(nm) or VIRTUAL_PRINTER_RE.search(dr):
+        return True
+    if pt and (pt.upper().startswith("PORTPROMPT:") or pt.upper().startswith("SHRFAX:")
+               or pt.upper().endswith(".PDF") or pt.upper().startswith("DOCUMENTS\\")):
+        return True
+    return False
+
+
+def _real_printers(printers):
+    return [p for p in (printers or []) if not _is_virtual_printer(p)]
+
+
+def _filter_real_drivers(items):
+    """驱动下拉只留能实际出纸的驱动；剔除 PDF/XPS/传真/虚拟驱动和通用占位驱动。"""
+    real = [d for d in (items or []) if not VIRTUAL_PRINTER_RE.search(str(d.get("name") or ""))]
+    specific = [d for d in real if not GENERIC_DRIVER_RE.search(str(d.get("name") or ""))]
+    return specific or real
+
+
+def _guess_brand(text):
+    low = str(text or "").lower()
+    for key, brand in BRAND_MAP:
+        if key in low:
+            return brand
+    return ""
+
+
+def _is_printer_device(dv):
+    inst = str(dv.get("instanceId") or "").upper()
+    cls = str(dv.get("klass") or "")
+    svc = str(dv.get("service") or "").lower()
+    return inst.startswith("USBPRINT\\") or cls == "Printer" or svc == "usbprint"
+
+
+def _pnp_kind(dv):
+    st = str(dv.get("status") or "")
+    pr = str(dv.get("problem") or "").upper()
+    if st == "OK" and (not pr or pr == "CM_PROB_NONE"):
+        return ""
+    if "DISABLED" in pr:
+        return "disabled"
+    if any(k in pr for k in ("FAILED_INSTALL", "NOT_CONFIGURED", "REINSTALL", "NO_DRIVER", "NEED_DRIVER")):
+        return "no_driver"
+    if "RESTART" in pr:
+        return "restart"
+    if st == "Error" or (pr and pr != "CM_PROB_NONE"):
+        return "device_error"
+    return ""
+
+
+def _detect_raw():
+    res = run_ps(DETECT_PS, timeout=50)
+    if not isinstance(res, dict) or "spooler" not in res:
+        return None, (res or {}).get("error") or "检测打印机状态失败"
+    return res, ""
+
+
+def _classify_detect(res):
+    """把检测结果归成一句人话结论。返回 (issue, meta)。"""
+    sp = res.get("spooler") or {}
+    sp_status = str(sp.get("status") or "Unknown")
+    queue = int(res.get("queue") or 0)
+    real = _real_printers(res.get("printers") or [])
+    pnp = res.get("pnp") or []
+    offline = set(str(x) for x in (res.get("offline") or []))
+    usable = [p for p in real if str(p.get("name") or "") not in offline
+              and str(p.get("status") or "Normal") not in BAD_PRINTER_STATUS]
+    printer_devs = [d for d in pnp if _is_printer_device(d)]
+    problems = [(d, _pnp_kind(d)) for d in pnp if _pnp_kind(d)]
+    problems.sort(key=lambda x: (0 if _is_printer_device(x[0]) else 1))
+    meta = {"real": real, "pnp": pnp, "usable": usable, "queue": queue, "spooler": sp_status}
+
+    if sp_status != "Running":
+        return {
+            "code": "service", "severity": "err", "fixable": True,
+            "title": "打印服务没有在运行", "detail": "Windows 的打印服务停了或被禁用，所有打印机都会从列表里消失。",
+            "homeTitle": "打印服务停了 —— 点这里一键修好", "homeHint": "程序会自动启动打印服务并重启一次",
+            "printerName": "", "device": {},
+        }, meta
+    if queue > 0:
+        return {
+            "code": "queue", "severity": "warn", "fixable": True,
+            "title": "打印队列卡住了", "detail": "队列里堵着 %d 个任务，后面的打印都出不来。" % queue,
+            "homeTitle": "打印卡住了（队列里 %d 个任务）—— 点这里一键修好" % queue,
+            "homeHint": "程序会清空卡住的任务并重启打印服务",
+            "printerName": (usable[0].get("name") if usable else ""), "device": {},
+        }, meta
+    if usable:
+        p0 = usable[0]
+        return {
+            "code": "ok", "severity": "ok", "fixable": False,
+            "title": "打印机正常", "detail": "「%s」状态正常，可以直接打印。" % (p0.get("name") or "打印机"),
+            "homeTitle": "这台电脑的打印机正常：%s" % (p0.get("name") or "打印机"),
+            "homeHint": "", "printerName": p0.get("name") or "", "device": {},
+        }, meta
+
+    if problems:
+        dv, kind = problems[0]
+        nm = dv.get("name") or "打印机"
+        dev = {"instanceId": dv.get("instanceId") or "", "name": nm, "kind": kind,
+               "problem": dv.get("problem") or "", "status": dv.get("status") or "",
+               "brand": _guess_brand(nm)}
+        if kind == "disabled":
+            return {
+                "code": "disabled", "severity": "err", "fixable": True,
+                "title": "打印机被 Windows 禁用了", "detail": "「%s」这个设备被系统禁用，所以打印时看不到它。" % nm,
+                "homeTitle": "打印机被 Windows 禁用了 —— 点这里一键打开",
+                "homeHint": "程序会自动把这个设备重新启用",
+                "printerName": "", "device": dev,
+            }, meta
+        if kind == "no_driver":
+            return {
+                "code": "no_driver", "severity": "err", "fixable": True,
+                "title": "打印机还没装驱动", "detail": "电脑认出了设备「%s」，但缺少让 Windows 认识它的驱动。" % nm,
+                "homeTitle": "发现「%s」，但还没装驱动 —— 点这里一键装好" % nm,
+                "homeHint": "程序会先试系统更新；不行还能一键生成诊断卡发给同事",
+                "printerName": "", "device": dev,
+            }, meta
+        if kind == "restart":
+            return {
+                "code": "restart", "severity": "warn", "fixable": False,
+                "title": "打印机需要重启电脑后生效", "detail": "驱动已经装好，系统说重启后就能用。",
+                "homeTitle": "「%s」装好了，但需要重启电脑才生效 —— 点这里看怎么办" % nm,
+                "homeHint": "重启电脑后再打开本程序检查一次",
+                "printerName": "", "device": dev,
+            }, meta
+        return {
+            "code": "device_error", "severity": "err", "fixable": False,
+            "title": "打印机设备状态异常", "detail": "「%s」当前有问题（%s）。" % (nm, dv.get("problem") or dv.get("status") or "未知"),
+            "homeTitle": "「%s」状态异常 —— 点这里处理" % nm,
+            "homeHint": "程序会说明原因并给出下一步",
+            "printerName": "", "device": dev,
+        }, meta
+
+    if real:
+        p0 = real[0]
+        st = "Offline" if (p0.get("name") in offline) else str(p0.get("status") or "未知")
+        return {
+            "code": "printer_status", "severity": "warn", "fixable": False,
+            "title": "打印机当前不可用", "detail": "「%s」状态是 %s。" % (p0.get("name") or "打印机", st),
+            "homeTitle": "「%s」显示「%s」—— 点这里处理" % (p0.get("name") or "打印机", st),
+            "homeHint": "先看看是不是脱机、缺纸、卡纸或没开机",
+            "printerName": p0.get("name") or "", "statusText": st, "device": {},
+        }, meta
+
+    if printer_devs:
+        dv = printer_devs[0]
+        for cand in printer_devs:
+            if str(cand.get("klass") or "") == "Printer" or str(cand.get("instanceId") or "").upper().startswith("USBPRINT\\"):
+                dv = cand
+                break
+        nm = dv.get("name") or "打印机"
+        dev = {"instanceId": dv.get("instanceId") or "", "name": nm, "kind": "no_queue",
+               "problem": dv.get("problem") or "", "status": dv.get("status") or "",
+               "brand": _guess_brand(nm)}
+        return {
+            "code": "no_queue", "severity": "warn", "fixable": True,
+            "title": "打印机设备在，但列表里没有它", "detail": "电脑认得「%s」，但打印机列表里没有这台，所以打印时选不到。" % nm,
+            "homeTitle": "发现「%s」，但打印机列表里没有它 —— 点这里加回来" % nm,
+            "homeHint": "程序会帮你把它加回打印机列表并设为默认",
+            "printerName": "", "device": dev,
+        }, meta
+
+    return {
+        "code": "no_device", "severity": "err", "fixable": False,
+        "title": "电脑没有发现打印机", "detail": "系统里没有打印机设备，也没有可用的打印机列表。请确认打印机已开机、USB 线插牢。",
+        "homeTitle": "我插着打印机，但电脑里找不到它", "homeHint": "点这里一步步检查电源、USB 线和接口",
+        "printerName": "", "device": {},
+    }, meta
+
+
+def api_detect(a):
+    res, err = _detect_raw()
+    if res is None:
+        return {"ok": False, "message": "检测失败", "error": err}
+    issue, meta = _classify_detect(res)
+    shared = [{"printer": p.get("name"), "share": p.get("shareName")}
+              for p in meta["real"] if p.get("shared")]
+    data = {
+        "admin": is_admin(), "issue": issue, "printers": meta["real"],
+        "allPrinters": res.get("printers") or [], "shared": shared,
+        "ips": _local_ipv4s(), "host": socket.gethostname(),
+        "spooler": res.get("spooler") or {}, "queue": int(res.get("queue") or 0),
+        "defaults": res.get("defaults") or [], "pnp": meta["pnp"],
+    }
+    try:
+        set_tray_alert(issue.get("code") not in ("ok",))
+    except Exception:
+        pass
+    if issue.get("code") == "ok" and shared:
+        data["issue"]["homeHint"] = "已共享为 %s，点右边可以复制地址发给同事" % (shared[0].get("share") or "")
+    return {"ok": True, "message": issue.get("title") or "", "data": data}
+
+
+def api_local_fix(a):
+    if not IS_WINDOWS:
+        return {"ok": False, "message": "仅支持 Windows", "error": "仅支持 Windows"}
+    if not is_admin():
+        return {"ok": False, "message": "需要管理员权限", "data": {"admin": False, "steps": []},
+                "error": "当前不是管理员权限。请点「退出程序」，重新双击打开，在 Windows 弹窗里点「是」。"}
+    steps = []
+
+    def add(key, title, r):
+        steps.append({"key": key, "title": title, "ok": bool(r.get("ok")),
+                      "message": r.get("message") or "", "error": (r.get("error") or "")[:400],
+                      "lines": (r.get("lines") or [])[:4]})
+        return r
+
+    res, err = _detect_raw()
+    if res is None:
+        return {"ok": False, "message": "检测失败", "error": err, "data": {"steps": steps, "admin": True}}
+    issue, meta = _classify_detect(res)
+
+    # 1) 服务 / 队列
+    if issue["code"] == "service" or int(res.get("queue") or 0) > 0:
+        add("service", "启动打印服务并清空卡住的任务", _restart_spooler_step())
+        res, _ = _detect_raw()
+        if res is None:
+            return {"ok": False, "message": "重启后检测失败", "error": "重启打印服务后无法读取状态", "data": {"steps": steps, "admin": True}}
+        issue, meta = _classify_detect(res)
+
+    # 2) 被禁用的设备
+    if issue["code"] == "disabled":
+        devs = [d for d in meta["pnp"] if _pnp_kind(d) == "disabled"][:3]
+        for dv in devs:
+            r = run_ps(ENABLE_PNP_PS, timeout=45, env={"PK_INSTANCE": dv.get("instanceId") or ""})
+            if r.get("ok"):
+                r["message"] = "已重新启用「%s」" % (dv.get("name") or "打印机")
+            add("enable", "打开被禁用的「%s」" % (dv.get("name") or "打印机"), r)
+        if devs:
+            res, _ = _detect_raw()
+            if res is not None:
+                issue, meta = _classify_detect(res)
+
+    # 3) 设备正常但列表里没有 → 尝试加回队列
+    if issue["code"] == "no_queue":
+        dev = issue.get("device") or {}
+        r = run_ps(ADD_QUEUE_PS, timeout=90, env={"PK_DEVNAME": dev.get("name") or "", "PK_DEVID": dev.get("instanceId") or ""})
+        if r.get("ok"):
+            r["message"] = "已加回打印机列表：%s（驱动：%s，端口：%s）" % (r.get("name"), r.get("driver"), r.get("port"))
+        add("add_queue", "把「%s」加回打印机列表" % (dev.get("name") or "打印机"), r)
+        if r.get("ok"):
+            r2 = run_ps(SET_DEFAULT_PS, timeout=30, env={"PK_PNAME": r.get("name") or ""})
+            if r2.get("ok"):
+                add("default", "设为默认打印机", {"ok": True, "message": "以后直接点打印就会用这台"})
+            if r.get("port"):
+                ledger_add("printer", "添加打印机：%s" % (r.get("name") or ""),
+                           "端口 %s（端口原已存在或本次新建）" % r.get("port"),
+                           {"name": r.get("name") or "", "port": r.get("port") or ""})
+        res, _ = _detect_raw()
+        if res is not None:
+            issue, meta = _classify_detect(res)
+
+    outcome = issue.get("code") or ""
+    name = issue.get("printerName") or ""
+    dev = issue.get("device") or {}
+    messages = {
+        "ok": "修好了，这台电脑可以用「%s」打印了" % (name or "打印机"),
+        "no_driver": "还差一步：这台打印机还没装驱动",
+        "restart": "驱动已经装好，重启一次电脑就能用",
+        "device_error": "打印机设备状态异常，需要处理一下",
+        "printer_status": "打印机现在打不了：%s" % (issue.get("statusText") or "状态异常"),
+        "no_device": "电脑还是没发现打印机设备",
+        "no_queue": "打印机设备在，但还没加回列表",
+        "service": "打印服务还是没能启动",
+        "queue": "打印队列还没清干净",
+        "disabled": "打印机设备还是被禁用",
+    }
+    data = {
+        "steps": steps, "outcome": outcome, "issue": issue, "printerName": name,
+        "admin": True, "host": socket.gethostname(),
+        "brand": _guess_brand((dev.get("name") or "") + " " + (name or "")),
+        "device": dev,
+        "printers": [{"name": p.get("name") or "", "status": p.get("status") or ""}
+                     for p in (meta.get("usable") or [])],
+    }
+    try:
+        set_tray_alert(outcome != "ok")
+    except Exception:
+        pass
+    return {"ok": outcome == "ok", "message": messages.get(outcome, issue.get("homeTitle") or "检测完成"), "data": data}
+
+
+def api_driver_update(a):
+    if not is_admin():
+        return {"ok": False, "message": "需要管理员权限", "error": "请点「退出程序」后重新双击打开，并在弹窗里点「是」。"}
+    kw = _s(a.get("keyword"))
+    if not kw:
+        res, _ = _detect_raw()
+        if res is not None:
+            issue, _meta = _classify_detect(res)
+            dev = issue.get("device") or {}
+            kw = " ".join([dev.get("name") or "", issue.get("printerName") or "",
+                           _guess_brand(dev.get("name") or "")])
+    if not kw.strip():
+        kw = "printer"
+    r = run_ps(DRIVER_UPDATE_PS, timeout=600, env={"PK_KW": kw})
+    if r.get("ok"):
+        installed = r.get("installed") or []
+        lines = ["已从 Windows 更新装好 %d 个打印机驱动" % len(installed)]
+        lines += ["· %s" % t for t in installed[:6]]
+        if r.get("reboot"):
+            lines.append("系统提示：需要重启电脑后驱动才生效")
+        log_ok("Windows 更新安装打印机驱动：%s" % "；".join(installed[:4]))
+        return {"ok": True, "message": "驱动已经通过 Windows 更新装好", "lines": lines, "data": r}
+    code = r.get("code") or ""
+    if code == "NONE":
+        return {"ok": False, "message": "Windows 更新里也没有这台打印机的驱动",
+                "error": r.get("error") or "没有找到匹配的驱动更新", "data": r}
+    return {"ok": False, "message": "自动找驱动失败",
+            "error": r.get("error") or "Windows 更新没有返回结果（可能没联网，或被单位禁用更新）", "data": r}
+
+
+def api_diag_card(a):
+    res, err = _detect_raw()
+    if res is None:
+        return {"ok": False, "message": "检测失败", "error": err}
+    issue, meta = _classify_detect(res)
+    sp = res.get("spooler") or {}
+    lines = [
+        "打印急救箱 诊断卡  v%s" % VERSION,
+        "时间：%s" % time.strftime("%Y-%m-%d %H:%M:%S"),
+        "电脑：%s    系统：%s" % (socket.gethostname(), platform.platform()),
+        "管理员权限：%s" % ("是" if is_admin() else "否"),
+        "打印服务：%s（启动类型 %s）  队列任务：%d" % (sp.get("status"), sp.get("startType"), int(res.get("queue") or 0)),
+        "真实打印机队列：%s" % ("、".join(str(p.get("name") or "") for p in meta["real"]) or "无"),
+        "系统全部打印机：%s" % ("、".join(str(p.get("name") or "") for p in (res.get("printers") or [])) or "无"),
+        "打印机设备（即插即用）：",
+    ]
+    if meta["pnp"]:
+        for d in meta["pnp"]:
+            lines.append(" - %s | %s | 状态 %s | 问题 %s | %s" % (
+                d.get("name") or "?", d.get("instanceId") or "", d.get("status") or "?",
+                d.get("problem") or "?", d.get("klass") or ""))
+    else:
+        lines.append(" - （没有发现打印机设备）")
+    lines.append("自动判断：%s（%s）" % (issue.get("title") or "", issue.get("code") or ""))
+    if issue.get("detail"):
+        lines.append("说明：%s" % issue.get("detail"))
+    lines.append("—— 把上面这段整体发给懂电脑的人 ——")
+    text = "\n".join(lines)
+    return {"ok": True, "message": "诊断卡已生成", "data": {"text": text}}
+
+
+def api_open_settings(a):
+    which = _s(a.get("which")) or "printers"
+    target = "ms-settings:printers" if which == "printers" else "ms-settings:printers"
+    try:
+        os.startfile(target)
+        return {"ok": True, "message": "已打开 Windows 的打印机设置"}
+    except Exception as exc:
+        return {"ok": False, "message": "打不开 Windows 设置", "error": str(exc)}
+
+
+def api_export_kit(a):
+    target = _s(a.get("path"))
+    if not target:
+        target = KIT_DEFAULT_DIR
+    else:
+        target = os.path.expandvars(os.path.expanduser(target))
+        if not os.path.isabs(target):
+            target = os.path.join(WORK_DIR, target)
+    target = os.path.normpath(target)
+    drive = os.path.splitdrive(target)[0]
+    if drive and target.strip("\\/") in (drive.strip("\\/") + "", drive + "\\", drive + "/"):
+        return {"ok": False, "message": "导出路径不合法", "error": "不能直接导出到磁盘根目录，请指定一个文件夹。"}
+    try:
+        os.makedirs(target, exist_ok=True)
+        written = []
+        for rel, body in KIT_FILES.items():
+            full = os.path.join(target, *rel.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as fh:
+                fh.write(gbk_crlf(body))
+            written.append(rel)
+    except Exception as exc:
+        log_err("导出应急包失败：%s" % exc)
+        return {"ok": False, "message": "导出应急包失败", "error": "%s" % exc}
+    log_ok("应急包已导出到 %s（%d 个文件，GBK 编码）" % (target, len(written)))
+    return {"ok": True, "message": "应急包已导出（%d 个文件，全部 GBK/ANSI 编码）" % len(written),
+            "lines": ["目标目录：%s" % target, "说明：.bat 双击即可；.reg 双击导入；.txt 可直接打印贴墙。"],
+            "advice": [{"level": "info", "title": "U 盘用法", "text": "把整个 PRINT-KIT 文件夹连同本 exe 一起拷进 U 盘，现场按 00_先看我.txt 的三步决策树走即可。"}],
+            "data": {"dir": target, "files": written}}
+
+
+def _read_text_guess(path, limit=700000):
+    """INF 可能是 UTF-16 / UTF-8 / GBK，按 BOM 与顺序试探解码。"""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(limit)
+    except Exception:
+        return ""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return raw.decode("utf-16", errors="ignore")
+        except Exception:
+            return ""
+    for enc in ("utf-8-sig", "gb18030", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except Exception:
+            continue
+    return raw.decode("latin-1", errors="ignore")
+
+
+def _inf_models(path, limit=8):
+    """从 .inf 粗略提取适配机型名（给驱动仓库辨认「这个包是给哪台打印机用的」）。
+    只做展示与匹配提示，不参与安装逻辑；解析失败返回空列表。"""
+    text = _read_text_guess(path)
+    if not text:
+        return [], 0
+    sections = {}
+    cur = None
+    for raw in text.splitlines():
+        ln = raw.strip()
+        if not ln or ln.startswith(";"):
+            continue
+        if ln.startswith("[") and ln.endswith("]"):
+            cur = ln[1:-1].strip().lower()
+            sections.setdefault(cur, [])
+        elif cur is not None:
+            sections[cur].append(ln)
+    strings = {}
+    for ln in sections.get("strings", []):
+        m = re.match(r'^([A-Za-z0-9_.]+)\s*=\s*"?(.*?)"?\s*$', ln)
+        if m:
+            strings[m.group(1).lower()] = m.group(2)
+
+    def clean(v):
+        v = (v or "").strip().strip('"').strip()
+        return "" if (not v or v.startswith("%")) else v
+
+    def resolve(left):
+        name = clean(left)
+        if name:
+            return name
+        m = re.match(r'^%([^%]+)%$', left.strip())
+        if m:
+            return clean(strings.get(m.group(1).lower(), ""))
+        return ""
+
+    vendor_secs = []
+    for ln in sections.get("manufacturer", []):
+        if "=" not in ln:
+            continue
+        rhs = ln.split("=", 1)[1]
+        first = rhs.split(",")[0].strip().lower()
+        if first and first not in vendor_secs:
+            vendor_secs.append(first)
+    skip = ("version", "strings", "manufacturer", "sourcedisksnames", "sourcedisksfiles",
+            "destinationdirs", "signatures", "classinstall32", "addreg", "addservice", "copyfiles")
+    cand = []
+    for k in sections:
+        if k in skip:
+            continue
+        for vs in vendor_secs:
+            if k == vs or k.startswith(vs + ".") or k.startswith(vs + "-") or k.startswith(vs + "_"):
+                cand.append(k)
+                break
+    if not cand:
+        cand = [k for k in sections if k not in skip]
+    names, seen, total = [], set(), 0
+    for k in cand:
+        for ln in sections.get(k, []):
+            if "=" not in ln:
+                continue
+            name = resolve(ln.split("=", 1)[0])
+            if not name or len(name) < 3 or len(name) > 80:
+                continue
+            low = name.lower()
+            if low in seen or re.match(r"^(nt|ntx86|ntamd64|ntarm|ntia64|usbprint)", low):
+                continue
+            if any(tag in low for tag in ("install", "copyfiles", "addreg", "needs", "include", "exclude")):
+                continue
+            seen.add(low)
+            total += 1
+            if len(names) < limit:
+                names.append(name)
+    return names, total
+
+
+def _scan_drivers():
+    items = []
+    if not os.path.isdir(DRIVERS_DIR):
+        return items
+    exts = (".inf", ".deb", ".zip", ".exe", ".msi", ".ppd", ".tar.gz")
+    for root, dirs, files in os.walk(DRIVERS_DIR):
+        rel_root = os.path.relpath(root, DRIVERS_DIR)
+        depth = 0 if rel_root == "." else rel_root.count(os.sep) + 1
+        if depth > 4:
+            dirs[:] = []
+            continue
+        dirs.sort()
+        for fn in sorted(files):
+            low = fn.lower()
+            if not low.endswith(exts):
+                continue
+            full = os.path.join(root, fn)
+            try:
+                st = os.stat(full)
+            except Exception:
+                continue
+            rel = os.path.relpath(full, DRIVERS_DIR).replace("\\", "/")
+            ext = "inf" if low.endswith(".inf") else ("deb" if low.endswith(".deb") else os.path.splitext(low)[1].lstrip("."))
+            item = {"rel": rel, "name": fn, "ext": ext, "size": st.st_size,
+                    "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    "group": rel.split("/")[0] if "/" in rel else "根目录"}
+            if ext == "inf":
+                try:
+                    models, total = _inf_models(full)
+                except Exception:
+                    models, total = [], 0
+                item["models"] = models
+                item["modelTotal"] = total
+            elif ext == "zip":
+                try:
+                    with zipfile.ZipFile(full) as zf:
+                        item["infCount"] = len([n for n in zf.namelist() if n.lower().endswith(".inf")])
+                except Exception:
+                    item["infCount"] = 0
+            items.append(item)
+    return items
+
+
+def api_driver_dir(a):
+    items = _scan_drivers()
+    return {"ok": True, "message": "驱动仓库：%d 个文件" % len(items), "data": {"dir": DRIVERS_DIR, "items": items}}
+
+
+def api_vault_unzip(a):
+    rel = _s(a.get("rel")).replace("/", os.sep)
+    if not rel or ".." in rel.split(os.sep):
+        return {"ok": False, "message": "路径不合法", "error": "只能解压驱动仓库目录内的 .zip 文件。"}
+    base = os.path.abspath(DRIVERS_DIR)
+    full = os.path.abspath(os.path.join(base, rel))
+    if not full.lower().startswith(base.lower() + os.sep) or not full.lower().endswith(".zip") or not os.path.isfile(full):
+        return {"ok": False, "message": "找不到该压缩包", "error": "文件不存在，或不是 .zip 文件。"}
+    stem = re.sub(r'[\\/:*?"<>|]', "_", os.path.splitext(os.path.basename(full))[0]).strip()[:50] or "zip"
+    parent = os.path.dirname(full)
+    target = os.path.join(parent, "解压_" + stem)
+    n = 1
+    while os.path.exists(target):
+        n += 1
+        target = os.path.join(parent, "解压_%s_%d" % (stem, n))
+    os.makedirs(target, exist_ok=True)
+    tbase = os.path.abspath(target)
+    extracted = 0
+    infs = 0
+    try:
+        with zipfile.ZipFile(full) as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                parts = [p for p in info.filename.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+                if not parts:
+                    continue
+                dest = os.path.abspath(os.path.join(tbase, *parts))
+                if not dest.lower().startswith(tbase.lower() + os.sep):
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with zf.open(info) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                extracted += 1
+                if dest.lower().endswith(".inf"):
+                    infs += 1
+    except Exception as exc:
+        log_err("解压驱动包失败：%s -> %s" % (rel, exc))
+        return {"ok": False, "message": "解压失败", "error": str(exc)}
+    rel_out = os.path.relpath(target, DRIVERS_DIR).replace("\\", "/")
+    log_ok("解压驱动包：%s -> %s（%d 个文件，%d 个 inf）" % (rel, rel_out, extracted, infs))
+    msg = "已解压 %d 个文件" % extracted
+    if infs:
+        msg += "，里面有 %d 个 .inf，可以直接点「安装此驱动」" % infs
+    else:
+        msg += "；里面没有 .inf，可能是 .exe 安装包，打开解压文件夹双击它安装"
+    return {"ok": True, "message": msg, "lines": ["解压位置：" + rel_out],
+            "data": {"dir": target, "files": extracted, "infs": infs}}
+
+
+def _installed_driver_names():
+    res = run_ps(DRIVERS_PS, timeout=45)
+    if not res.get("ok"):
+        return None
+    return [str(d.get("name") or "") for d in (res.get("items") or [])]
+
+
+def api_install_inf(a):
+    rel = _s(a.get("rel")).replace("/", os.sep)
+    if not rel or ".." in rel.split(os.sep):
+        return {"ok": False, "message": "路径不合法", "error": "只能安装驱动仓库目录内的 .inf 文件。"}
+    full = os.path.abspath(os.path.join(DRIVERS_DIR, rel))
+    base = os.path.abspath(DRIVERS_DIR)
+    if not full.lower().startswith(base.lower() + os.sep) or not full.lower().endswith(".inf") or not os.path.isfile(full):
+        return {"ok": False, "message": "找不到该驱动文件", "error": "文件不存在，或不是 .inf 文件。"}
+    before = _installed_driver_names()
+    res = run_exec(["pnputil", "/add-driver", full, "/install"], timeout=180)
+    out = (res["out"] + "\n" + res["err"]).strip()
+    ok = res["ok"] or ("成功" in out and "失败" not in out) or ("successfully" in out.lower())
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()][:12]
+    if ok:
+        added = []
+        after = _installed_driver_names()
+        if before is not None and after is not None:
+            bset = set(x.lower() for x in before)
+            added = [x for x in after if x.lower() not in bset
+                     and not VIRTUAL_PRINTER_RE.search(x) and not GENERIC_DRIVER_RE.search(x)]
+        log_ok("驱动包已安装：%s%s" % (rel, ("；新增驱动：" + "、".join(added[:4])) if added else ""))
+        ledger_add("driver", "安装驱动包：%s" % os.path.basename(rel), rel + (("（" + "、".join(added[:3]) + "）") if added else ""), {"rel": rel})
+        msg = "驱动包已导入系统：%s" % os.path.basename(rel)
+        if added:
+            msg = "驱动已装好：" + "、".join(added[:3])
+            lines = ["本次新增驱动：" + "、".join(added[:6])] + lines
+        return {"ok": True, "message": msg, "lines": lines,
+                "advice": [{"level": "info", "title": "下一步", "text": "回到「Windows 客户端 → 方式 B」刷新驱动列表，选择新装的驱动；部分驱动需要重新插拔设备或重启后生效。"}],
+                "data": {"output": out, "added": added}}
+    log_err("驱动安装失败：%s -> %s" % (rel, out[:200]))
+    return {"ok": False, "message": "驱动安装失败", "error": out[:600] or "pnputil 返回错误", "lines": lines, "data": {"output": out}}
+
+
+def api_save_text(a):
+    name = _s(a.get("name")) or "输出.txt"
+    content = a.get("content")
+    if not isinstance(content, str) or not content:
+        return {"ok": False, "message": "没有可保存的内容", "error": "内容为空。"}
+    name = re.sub(r"[\\/:*?\"<>|]", "_", name).strip() or "输出.txt"
+    if not name.lower().endswith(".txt"):
+        name += ".txt"
+    try:
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        full = os.path.join(OUTPUT_DIR, name)
+        with open(full, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content.replace("\r\n", "\n"))
+    except Exception as exc:
+        return {"ok": False, "message": "保存失败", "error": str(exc)}
+    log_ok("已保存文本：%s" % full)
+    return {"ok": True, "message": "已保存：%s" % name, "lines": [full], "data": {"path": full, "dir": OUTPUT_DIR}}
+
+
+DIR_KEYS = {"drivers": DRIVERS_DIR, "kit": KIT_DEFAULT_DIR, "logs": LOG_DIR, "output": OUTPUT_DIR, "work": WORK_DIR}
+
+_OPEN_DIR_LOCK = threading.Lock()
+_OPENED_DIRS = {}
+
+
+def _find_folder_window(target):
+    """用 Win32 API 找资源管理器里已经打开的同名文件夹窗口（不依赖 COM，避免被安全策略拦截）。"""
+    if not IS_WINDOWS:
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        name = os.path.basename(os.path.normpath(target)).strip().lower()
+        if not name:
+            return 0
+        found = []
+
+        def _cb(hwnd, _lp):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                cls = ctypes.create_unicode_buffer(64)
+                user32.GetClassNameW(hwnd, cls, 64)
+                if cls.value not in ("CabinetWClass", "ExploreWClass"):
+                    return True
+                n = user32.GetWindowTextLengthW(hwnd)
+                if n <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                title = buf.value.strip().lower()
+                if title == name or title.startswith(name + " -") or title.startswith(name + " —"):
+                    found.append(hwnd)
+                    return False
+            except Exception:
+                pass
+            return True
+
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(_cb)
+        user32.EnumWindows(proc, 0)
+        return found[0] if found else 0
+    except Exception:
+        return 0
+
+
+def _focus_open_dir(target):
+    """看资源管理器里是否已经有这个文件夹的窗口；有就尽量切到前台并返回 True。"""
+    hwnd = _find_folder_window(target)
+    if not hwnd:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    return True
+
+
+def api_open_dir(a):
+    which = _s(a.get("which"))
+    path = _s(a.get("path"))
+    if path:
+        path = os.path.expandvars(os.path.expanduser(path))
+        if not os.path.isabs(path):
+            return {"ok": False, "message": "只能打开绝对路径", "error": path}
+        target = os.path.normpath(path)
+    else:
+        target = DIR_KEYS.get(which)
+    if not target:
+        return {"ok": False, "message": "未知目录", "error": which}
+    try:
+        os.makedirs(target, exist_ok=True)
+    except Exception:
+        pass
+    if not os.path.isdir(target):
+        return {"ok": False, "message": "目录不存在", "error": target}
+    key = os.path.normcase(os.path.abspath(target))
+    last = _OPENED_DIRS.get(key)
+    if last:
+        # 刚打开过（4 秒内）直接复用，挡住连点；更早的则先看窗口还在不在
+        if time.time() - last < 4:
+            return {"ok": True, "message": "文件夹已经打开，请到任务栏查看", "data": {"dir": target, "reused": True}}
+        if _focus_open_dir(target):
+            with _OPEN_DIR_LOCK:
+                _OPENED_DIRS[key] = time.time()
+            return {"ok": True, "message": "文件夹已经打开，已切到前台", "data": {"dir": target, "reused": True}}
+    try:
+        os.startfile(target)  # noqa
+        with _OPEN_DIR_LOCK:
+            _OPENED_DIRS[key] = time.time()
+        return {"ok": True, "message": "已打开文件夹", "data": {"dir": target, "reused": False}}
+    except Exception as exc:
+        return {"ok": False, "message": "打开目录失败", "error": str(exc)}
+
+
+def api_logs(a):
+    lines = list(JOURNAL.lines) if JOURNAL else []
+    return {"ok": True, "message": "日志已刷新", "data": {"path": JOURNAL.path if JOURNAL else "", "lines": lines}}
+
+
+def api_log_client(a):
+    """前端把界面层面的操作/错误也记进同一份日志。"""
+    text = _s(a.get("text"))[:500]
+    if text:
+        if a.get("kind") == "err":
+            log_err("[界面] " + text)
+        else:
+            log_info("[界面] " + text)
+    return {"ok": True, "message": ""}
+
+
+def api_exit(a):
+    log_info("用户点击退出，会话结束")
+    threading.Timer(0.45, request_quit).start()
+    return {"ok": True, "message": "已退出，可以关闭此页面"}
+
+
+def api_show(a):
+    threading.Thread(target=show_window, daemon=True).start()
+    return {"ok": True, "message": "界面已唤起"}
+
+
+def api_ping(a):
+    CTX["last_seen"] = time.time()
+    CTX["bye_at"] = 0.0  # 刷新页面时 pagehide 会先发 bye，新页面心跳到达即取消退出
+    CTX["hidden"] = bool(a.get("hidden"))
+    return {"ok": True, "data": {"ts": int(time.time())}}
+
+
+def api_bye(a):
+    """页面关闭时用 keepalive 请求通知，3 秒后退出（心跳超时兜底）。"""
+    CTX["bye_at"] = time.time()
+    CTX["last_seen"] = time.time()
+    return {"ok": True}
+
+
+ACTIONS = {
+    "status": api_status,
+    "overview": api_overview,
+    "probe": api_probe,
+    "drivers": api_drivers,
+    "ports": api_ports,
+    "shares": api_shares,
+    "clear_queue": api_clear_queue,
+    "create_port": api_create_port,
+    "add_ip_printer": api_add_ip_printer,
+    "add_share_printer": api_add_share_printer,
+    "set_credential": api_set_credential,
+    "host_compat": api_host_compat,
+    "enable_lpd": api_enable_lpd,
+    "firewall": api_firewall,
+    "spooler_auto": api_spooler_auto,
+    "printers": api_printers,
+    "share_printer": api_share_printer,
+    "discover": api_discover,
+    "remote_shares": api_remote_shares,
+    "test_page": api_test_page,
+    "host_prepare": api_host_prepare,
+    "detect": api_detect,
+    "local_fix": api_local_fix,
+    "driver_update": api_driver_update,
+    "diag_card": api_diag_card,
+    "open_settings": api_open_settings,
+    "ledger": api_ledger,
+    "restore": api_restore,
+    "export_kit": api_export_kit,
+    "driver_dir": api_driver_dir,
+    "vault_unzip": api_vault_unzip,
+    "install_inf": api_install_inf,
+    "save_text": api_save_text,
+    "open_dir": api_open_dir,
+    "logs": api_logs,
+    "log_client": api_log_client,
+    "ping": api_ping,
+    "bye": api_bye,
+    "exit": api_exit,
+    "show": api_show,
+}
+
+CTX = {"token": "", "started": 0.0, "last_seen": 0.0, "port": 0, "stay": False, "hidden": False, "bye_at": 0.0}
+SERVER_REF = [None]
+
+
+# --------------------------------------------------------------------------
+# HTTP 层
+# --------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "PrintKit/" + VERSION
+    sys_version = ""
+
+    def log_message(self, fmt, *args):  # 静默访问日志
+        return
+
+    # ---------- 工具方法 ----------
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        port = CTX["port"]
+        return host in ("127.0.0.1:%d" % port, "localhost:%d" % port)
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        if extra:
+            for k, v in extra.items():
+                self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except Exception:
+            pass
+
+    def _json(self, code, payload):
+        self._send(code, json.dumps(payload, ensure_ascii=False), extra={"X-Content-Type-Options": "nosniff"})
+
+    def _render_index(self):
+        path = os.path.join(TPL_DIR, "index.html")
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                html = fh.read()
+        except Exception as exc:
+            return None, str(exc)
+        html = (html.replace("{{TOKEN}}", CTX["token"]).replace("{{VERSION}}", VERSION)
+                    .replace("{{DISPLAY_VERSION}}", DISPLAY_VERSION)
+                    .replace("{{APP}}", APP_NAME).replace("{{PORT}}", str(CTX["port"])))
+        return html, None
+
+    # ---------- GET ----------
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, "Forbidden host", "text/plain; charset=utf-8")
+        parsed = self.path.split("?", 1)
+        route = parsed[0]
+        query = parsed[1] if len(parsed) > 1 else ""
+        if route in ("/", "/index.html"):
+            params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+            if params.get("t", "") != CTX["token"]:
+                return self._send(403, "会话令牌无效。请关闭本页，重新双击 exe 打开工作台。", "text/plain; charset=utf-8")
+            html, err = self._render_index()
+            if html is None:
+                return self._send(500, "界面文件缺失：" + err, "text/plain; charset=utf-8")
+            return self._send(200, html, "text/html; charset=utf-8")
+        if route == "/favicon.ico":
+            icon = os.path.join(BUNDLE_DIR, "assets", "printkit.ico")
+            if os.path.isfile(icon):
+                with open(icon, "rb") as fh:
+                    return self._send(200, fh.read(), "image/x-icon")
+            return self._send(204, b"", "image/x-icon")
+        return self._send(404, "Not Found", "text/plain; charset=utf-8")
+
+    # ---------- POST ----------
+    def do_POST(self):
+        if not self._host_ok():
+            return self._json(403, {"ok": False, "message": "禁止的 Host"})
+        try:
+            token = self.headers.get("X-PK-Token") or ""
+            if not secrets.compare_digest(token, CTX["token"]):
+                return self._json(403, {"ok": False, "message": "会话令牌无效，请重新打开工作台"})
+            route = self.path.split("?", 1)[0]
+            if not route.startswith("/api/"):
+                return self._json(404, {"ok": False, "message": "接口不存在"})
+            name = route[5:]
+            handler = ACTIONS.get(name)
+            if not handler:
+                return self._json(404, {"ok": False, "message": "未知操作：%s" % name})
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 2 * 1024 * 1024:
+                return self._json(413, {"ok": False, "message": "请求体过大"})
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                args = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(args, dict):
+                    args = {}
+            except Exception:
+                return self._json(400, {"ok": False, "message": "请求格式错误"})
+            try:
+                result = handler(args)
+            except Exception as exc:
+                tb = traceback.format_exc()
+                log_err("接口 %s 异常：%s" % (name, exc))
+                try:
+                    with open(JOURNAL.path, "a", encoding="utf-8") as fh:
+                        fh.write(tb + "\r\n")
+                except Exception:
+                    pass
+                result = {"ok": False, "message": "程序内部错误", "error": "%s" % exc}
+            result.setdefault("ok", False)
+            return self._json(200, result)
+        except Exception as exc:
+            return self._json(500, {"ok": False, "message": "服务器错误", "error": str(exc)})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def _fatal(msg):
+    """windowed 模式没有控制台，用系统弹窗报错。"""
+    try:
+        ctypes.windll.user32.MessageBoxW(0, str(msg), APP_NAME + " " + VERSION, 0x10)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------
+# 窗口 / 托盘 / 单实例 / 开机自启（v1.2）
+# --------------------------------------------------------------------------
+WINDOW_TITLE = "打印急救箱"
+TRAY = {"icon": None, "normal": None, "alert": None, "alert_state": None, "running": False}
+QUIT_EVENT = threading.Event()
+SINGLE_MUTEX = [None]
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "PrintKit"
+
+
+def _write_session(port, token):
+    try:
+        with open(SESSION_PATH, "w", encoding="utf-8") as fh:
+            json.dump({"port": int(port), "token": token, "pid": os.getpid()}, fh)
+    except Exception:
+        pass
+
+
+def _read_session():
+    try:
+        with open(SESSION_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def _remove_session():
+    try:
+        if os.path.exists(SESSION_PATH):
+            os.remove(SESSION_PATH)
+    except Exception:
+        pass
+
+
+def _single_instance_lock():
+    """命名互斥体。True=拿到锁；False=已有实例；None=无法判断（不阻塞启动）。"""
+    if not IS_WINDOWS:
+        return None
+    try:
+        k32 = ctypes.windll.kernel32
+        handle = k32.CreateMutexW(None, False, "Local\\PrintKit_SingleInstance_v1")
+        if not handle:
+            return None
+        if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            try:
+                k32.CloseHandle(handle)
+            except Exception:
+                pass
+            return False
+        SINGLE_MUTEX[0] = handle
+        return True
+    except Exception:
+        return None
+
+
+def _find_window_titles(prefix=WINDOW_TITLE):
+    """枚举可见顶层窗口，标题等于或前缀匹配 WINDOW_TITLE 的 hwnd 列表。"""
+    if not IS_WINDOWS:
+        return []
+    user32 = ctypes.windll.user32
+    found = []
+    EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def _cb(hwnd, lparam):
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 2)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            title = buf.value.strip()
+            if title == prefix or title.startswith(prefix + " -") or title.startswith(prefix + " —"):
+                found.append(hwnd)
+        except Exception:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(EnumProc(_cb), 0)
+    except Exception:
+        pass
+    return found
+
+
+def _focus_window():
+    hwnds = _find_window_titles()
+    if not hwnds:
+        return False
+    user32 = ctypes.windll.user32
+    hwnd = hwnds[0]
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    return True
+
+
+def _edge_exe():
+    path = shutil.which("msedge.exe")
+    if path and os.path.exists(path):
+        return path
+    for cand in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                 r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
+        if os.path.exists(cand):
+            return cand
+    return ""
+
+
+def _open_window(url):
+    """已有界面就提到最前；否则用 Edge 的独立应用窗口打开（无地址栏/无标签），没 Edge 才用默认浏览器。"""
+    if _focus_window():
+        return True
+    edge = _edge_exe() if IS_WINDOWS else ""
+    if edge:
+        try:
+            subprocess.Popen(
+                [edge, "--app=" + url, "--no-first-run", "--no-default-browser-check", "--window-size=1180,900"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                close_fds=True)
+            return True
+        except Exception as exc:
+            try:
+                log_info("Edge 应用窗口启动失败，改用默认浏览器：%s" % exc)
+            except Exception:
+                pass
+    try:
+        webbrowser.open(url, new=2)
+        return True
+    except Exception:
+        return False
+
+
+def _close_window():
+    if not IS_WINDOWS:
+        return
+    user32 = ctypes.windll.user32
+    for hwnd in _find_window_titles():
+        try:
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+        except Exception:
+            pass
+
+
+def show_window():
+    url = "http://127.0.0.1:%d/?t=%s" % (CTX["port"], CTX["token"])
+    return _open_window(url)
+
+
+def request_quit():
+    if QUIT_EVENT.is_set():
+        return
+    QUIT_EVENT.set()
+    try:
+        log_info("收到退出请求，正在退出")
+    except Exception:
+        pass
+    srv = SERVER_REF[0]
+    if srv is not None:
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+    icon = TRAY.get("icon")
+    if icon is not None:
+        try:
+            threading.Thread(target=icon.stop, daemon=True).start()
+        except Exception:
+            pass
+
+
+def _tray_image(alert=False):
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    name = "printkit_alert.ico" if alert else "printkit.ico"
+    path = os.path.join(BUNDLE_DIR, "assets", name)
+    try:
+        return Image.open(path).convert("RGBA")
+    except Exception:
+        return None
+
+
+def set_tray_alert(alert):
+    alert = bool(alert)
+    if TRAY.get("alert_state") == alert:
+        return
+    TRAY["alert_state"] = alert
+    icon = TRAY.get("icon")
+    if icon is None:
+        return
+    try:
+        img = TRAY.get("alert") if alert else TRAY.get("normal")
+        if img is not None:
+            icon.icon = img
+        icon.title = "打印急救箱 · " + ("有需要注意的打印问题" if alert else "正在运行")
+    except Exception:
+        pass
+
+
+def _autostart_command():
+    if getattr(sys, "frozen", False):
+        return '"%s" --minimized' % sys.executable
+    return '"%s" "%s" --minimized' % (sys.executable, os.path.abspath(__file__))
+
+
+def _autostart_enabled():
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            val, _t = winreg.QueryValueEx(key, RUN_NAME)
+            return bool(val)
+    except Exception:
+        return False
+
+
+def _set_autostart(on):
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if on:
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, _autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, RUN_NAME)
+                except FileNotFoundError:
+                    pass
+        try:
+            log_info("开机自动运行（当前用户）已%s" % ("开启" if on else "关闭"))
+        except Exception:
+            pass
+        return True
+    except Exception as exc:
+        try:
+            log_err("设置开机自动运行失败：%s" % exc)
+        except Exception:
+            pass
+        return False
+
+
+def _build_tray():
+    """创建托盘图标对象（不启动消息循环；由主线程 run()）。失败返回 None。"""
+    try:
+        import pystray
+    except Exception as exc:
+        try:
+            log_info("系统托盘组件不可用，跳过托盘：%s" % exc)
+        except Exception:
+            pass
+        return None
+    img = _tray_image(False)
+    if img is None:
+        return None
+
+    def _on_open(icon=None, item=None):
+        threading.Thread(target=show_window, daemon=True).start()
+
+    def _on_toggle(icon, item):
+        _set_autostart(not _autostart_enabled())
+        try:
+            icon.update_menu()
+        except Exception:
+            pass
+
+    def _on_quit(icon, item):
+        try:
+            log_info("用户在托盘选择退出")
+        except Exception:
+            pass
+        request_quit()
+
+    menu = pystray.Menu(
+        pystray.MenuItem("打开打印急救箱", _on_open, default=True),
+        pystray.MenuItem("开机自动运行（当前用户）", _on_toggle, checked=lambda item: _autostart_enabled()),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("退出打印急救箱", _on_quit),
+    )
+    try:
+        return pystray.Icon("PrintKit", img, "打印急救箱 · 正在运行", menu)
+    except Exception as exc:
+        try:
+            log_err("托盘图标创建失败：%s" % exc)
+        except Exception:
+            pass
+        return None
+
+
+def main(argv=None):
+    global JOURNAL
+    parser = argparse.ArgumentParser(description="%s %s" % (APP_NAME, VERSION))
+    parser.add_argument("--no-browser", action="store_true", help="启动时不打开界面（只起本地服务；调试用）")
+    parser.add_argument("--no-tray", action="store_true", help="不创建系统托盘（调试/无桌面环境用）")
+    parser.add_argument("--minimized", action="store_true", help="启动后只留在托盘，不打开界面（开机自启使用）")
+    parser.add_argument("--no-open", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--stay", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--allow-multi", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--port", type=int, default=0, help="指定本地端口（默认随机）")
+    args = parser.parse_args(argv)
+
+    # 单实例：已有实例就唤起它的界面并退出，不新开窗口、不重复起服务
+    if not args.allow_multi:
+        locked = _single_instance_lock()
+        if locked is False:
+            info = _read_session()
+            ok = False
+            if info.get("port") and info.get("token"):
+                try:
+                    req = urllib.request.Request(
+                        "http://127.0.0.1:%d/api/show" % int(info["port"]), data=b"{}",
+                        headers={"Content-Type": "application/json", "X-PK-Token": str(info["token"])},
+                        method="POST")
+                    with urllib.request.urlopen(req, timeout=3) as resp:
+                        ok = bool(json.loads(resp.read().decode("utf-8")).get("ok"))
+                except Exception:
+                    ok = False
+                if not ok:
+                    _open_window("http://127.0.0.1:%d/?t=%s" % (int(info["port"]), info["token"]))
+            return 0
+
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+    except Exception:
+        pass
+    pruned_logs = _prune_logs(12)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    JOURNAL = Journal(os.path.join(LOG_DIR, "log_%s.txt" % stamp))
+    if pruned_logs:
+        log_info("已清理 %d 份旧日志（只保留最近 12 份）" % pruned_logs)
+    CTX["token"] = _uuid_token(18)
+    CTX["started"] = time.time()
+
+    try:
+        server = Server(("127.0.0.1", args.port), Handler)
+    except Exception as exc:
+        _fatal("无法启动本地服务（127.0.0.1）：\n%s" % exc)
+        return 1
+    SERVER_REF[0] = server
+    CTX["port"] = server.server_address[1]
+    url = "http://127.0.0.1:%d/?t=%s" % (CTX["port"], CTX["token"])
+    _write_session(CTX["port"], CTX["token"])
+    log_info("%s %s 启动；数据目录 %s；日志 %s" % (APP_NAME, VERSION, WORK_DIR, JOURNAL.path))
+
+    tray_icon = None
+    if not args.no_tray:
+        tray_icon = _build_tray()
+    if tray_icon is not None:
+        TRAY["icon"] = tray_icon
+        TRAY["normal"] = _tray_image(False)
+        TRAY["alert"] = _tray_image(True)
+        TRAY["alert_state"] = False
+
+    if not (args.no_browser or args.minimized or args.no_open):
+        threading.Timer(0.35, lambda: _open_window(url)).start()
+
+    try:
+        if tray_icon is not None:
+            srv_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True)
+            srv_thread.start()
+            TRAY["running"] = True
+            tray_icon.run()  # 主线程消息循环；request_quit 调 icon.stop 后返回
+            QUIT_EVENT.set()
+            try:
+                server.shutdown()
+            except Exception:
+                pass
+        else:
+            server.serve_forever(poll_interval=0.3)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            log_info("正在退出：关闭界面、托盘与本地服务")
+        except Exception:
+            pass
+        _close_window()
+        try:
+            if TRAY.get("icon") is not None:
+                TRAY["icon"].stop()
+        except Exception:
+            pass
+        try:
+            server.server_close()
+        except Exception:
+            pass
+        _remove_session()
+        try:
+            if SINGLE_MUTEX[0]:
+                ctypes.windll.kernel32.ReleaseMutex(SINGLE_MUTEX[0])
+                ctypes.windll.kernel32.CloseHandle(SINGLE_MUTEX[0])
+                SINGLE_MUTEX[0] = None
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:  # 启动阶段异常给用户一个弹窗，不要静默消失
+        _fatal("启动失败：\n%s\n\n%s" % (exc, traceback.format_exc()[-600:]))
+        sys.exit(1)

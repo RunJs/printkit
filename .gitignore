@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.spec
+
+# PyInstaller 构建产物
+build/
+build_test/
+dist/
+dist_test/
+*.exe
+
+# 运行期生成（数据统一在 %LOCALAPPDATA%\PrintKit 与 %TEMP%\PrintKit，仓库里不应出现）
+drivers/
+输出/
+PRINT-KIT/
+
+# 开发临时
+.tmpdoc/
+*.log
