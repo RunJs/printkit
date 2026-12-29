@@ -746,7 +746,7 @@ body.wiz-on .wiz{display:flex}
         <div class="page-head">
           <span class="kicker">WINDOWS CLIENT · 需连接打印机的 Windows</span>
           <h2>Windows 客户端连接</h2>
-          <p>两种方式：先试方式 A（共享），445 不通或报错就直接上方式 B（IP 直连）。时间紧的话，直接看方式 B。</p>
+          <p>三种方式：先试方式 A（共享），445 不通或报错就直接上方式 B（IP 直连）；对方是 Linux（统信 UOS / 麒麟）共享的打印机，用方式 C（IPP）。时间紧的话直接看方式 B 或 C。</p>
         </div>
 
         <div class="method-grid">
@@ -795,6 +795,25 @@ body.wiz-on .wiz{display:flex}
             <div class="result-slot" id="resIp"></div>
           </article>
         </div>
+
+        <article class="card method method-b" id="ippCard">
+          <div class="method-band"><span class="badge badge-ink">方式 C</span><h4>Linux 共享（IPP / CUPS）</h4><span class="method-tag tag-blue">统信 UOS / 麒麟 · 只走 631 · Windows 免装厂商驱动</span></div>
+          <p class="method-desc">对方是 Linux 电脑（统信 UOS、麒麟、Deepin、Ubuntu 等）共享出来的打印机：它的 445、9100 通常是关的，只开 631（IPP / CUPS）。填上对方 IP，程序会列出它共享的打印机，点一下就连上——Windows 用系统自带的 IPP 通用驱动，不用装佳能 / 惠普驱动。</p>
+          <div class="field-row" style="align-items:flex-end">
+            <label class="field grow" style="margin-bottom:0"><span>Linux 电脑的 IP / 计算机名</span><input id="cIppHost" placeholder="例如 192.168.1.20" autocomplete="off" spellcheck="false"></label>
+            <button type="button" class="btn btn-primary" id="btnIppFind">查找共享打印机 <span class="arr">→</span></button>
+          </div>
+          <div class="result-slot" id="resIpp"></div>
+          <details class="fold" style="margin-top:14px">
+            <summary>没列出来 / 想手动选驱动？点这里</summary>
+            <div class="field-row" style="margin-top:10px">
+              <label class="field grow"><span>队列名（Linux 打印管理器里显示的打印机名称）</span><input id="cIppQueue" placeholder="例如 Canon-LBP3000" autocomplete="off" spellcheck="false"></label>
+              <label class="field grow"><span>驱动（留空自动选）</span><select id="cIppDriver"><option value="">自动选择（推荐）</option></select></label>
+            </div>
+            <button type="button" class="btn btn-ghost" id="btnIppManual">用这个队列名连接 <span class="arr">→</span></button>
+            <p class="hint">对方共享队列名可以在 Linux 上打开 <code>http://对方IP:631/printers/</code> 查看，或看「打印管理器」里的打印机名称。队列状态要是「已共享 / 正在接受任务」。</p>
+          </details>
+        </article>
 
         <p class="hint" style="margin-top:16px">添加时如果弹出报错，记下错误代码，到左侧「错误速查」输入代码或现象，照着点就行。</p>
       </section>
@@ -1124,8 +1143,8 @@ function nowHM(){ var d = new Date(); return pad(d.getHours()) + ':' + pad(d.get
 function fmtSize(n){ n = Number(n)||0; if(n < 1024) return n + ' B'; if(n < 1048576) return (n/1024).toFixed(1) + ' KB'; return (n/1048576).toFixed(1) + ' MB'; }
 
 /* ------------------------------------------------------------------ 基础状态 */
-var S = { active:'home', status:null, overview:null, drivers:null, shares:null, driverDir:null, logs:[], uosText:'', uosInfo:null, exited:false, driversLoaded:false, vaultPrinters:[], compatChecked:[] };
-var LOGGED = {overview:1, probe:1, clear_queue:1, create_port:1, add_ip_printer:1, add_share_printer:1, set_credential:1, host_compat:1, enable_lpd:1, firewall:1, spooler_auto:1, export_kit:1, install_inf:1, save_text:1, open_dir:0, drivers:0, ports:0, shares:0, driver_dir:0, status:0, logs:0, log_client:0, ping:0, bye:0, exit:1, printers:0, share_printer:1, discover:0, remote_shares:0, test_page:1, host_prepare:1};
+var S = { active:'home', status:null, overview:null, drivers:null, shares:null, driverDir:null, logs:[], uosText:'', uosInfo:null, exited:false, driversLoaded:false, vaultPrinters:[], compatChecked:[], probeHost:'' };
+var LOGGED = {overview:1, probe:1, clear_queue:1, create_port:1, add_ip_printer:1, add_share_printer:1, ipp_add:1, set_credential:1, host_compat:1, enable_lpd:1, firewall:1, spooler_auto:1, export_kit:1, install_inf:1, save_text:1, open_dir:0, drivers:0, ports:0, shares:0, driver_dir:0, status:0, logs:0, log_client:0, ping:0, bye:0, exit:1, printers:0, share_printer:1, discover:0, remote_shares:0, ipp_discover:0, test_page:1, host_prepare:1};
 
 function toast(msg, kind){
   var box = $('#toasts');
@@ -1717,6 +1736,12 @@ function loadDrivers(){
     S.drivers = r.data.items || []; S.driversLoaded = true;
     $('#driverOptions').innerHTML = S.drivers.map(function(d){ return '<option value="' + esc(d.name) + '"></option>'; }).join('');
     $('#driverCount').textContent = '本机可用 ' + S.drivers.length + ' 个';
+    var csel = $('#cIppDriver');
+    if(csel){
+      var cur = csel.value;
+      csel.innerHTML = '<option value="">自动选择（推荐：型号对得上用厂商驱动，否则用 Microsoft IPP Class Driver）</option>' + S.drivers.map(function(d){ return '<option value="' + esc(d.name) + '">' + esc(d.name) + '</option>'; }).join('');
+      csel.value = cur || '';
+    }
   });
 }
 
@@ -1818,6 +1843,100 @@ function addIp(btn){
   });
 }
 
+/* ------------------------------------------------------------------ Linux 共享打印机（IPP / CUPS，631） */
+function ippBlocked(it){
+  return it && (it.shared === false || it.accepting === false);
+}
+function ippQueueHTML(host, items, slotId){
+  if(!items || !items.length) return '';
+  var h = '<div class="wz-list">';
+  items.forEach(function(it){
+    var tags = [];
+    var bad = [];
+    if(it.serverDefault) tags.push('默认');
+    if(it.state) tags.push(it.state);
+    if(it.shared === false){ tags.push('未共享'); bad.push('未共享'); }
+    if(it.accepting === false){ tags.push('未接受任务'); bad.push('未接受任务'); }
+    var sub = [];
+    if(it.model) sub.push('机型：' + it.model);
+    if(it.driver && it.driver !== it.model && (!it.model || it.driver.indexOf(it.model) !== 0)) sub.push('Linux 驱动：' + it.driver);
+    if(it.description && it.description !== it.name) sub.push(it.description);
+    if(it.location && it.location !== 'unknown') sub.push('位置：' + it.location);
+    if(bad.length) sub.push('状态异常：' + bad.join('、') + '（对方 Linux 上需先恢复「已共享 / 接受任务」）');
+    h += '<button type="button" class="wz-pick" data-ipp-add="1" data-ipp-slot="' + esc(slotId) + '" data-host="' + esc(host) + '" data-queue="' + esc(it.name) + '" data-model="' + esc(it.model || '') + '"' + (bad.length ? ' disabled' : '') + '>' +
+      '<span><b>' + esc(it.name) + '</b><span class="sub">' + esc(sub.join(' · ') || 'Linux 共享队列') + '</span></span>' +
+      '<span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + (bad.length ? '' : '<span class="arr">连接它 →</span>') + '</span></button>';
+  });
+  h += '</div><p class="hint">连上后 Windows 里显示为「UOS共享-队列名」，用系统自带 IPP 通用驱动，不用装佳能 / 惠普驱动；连好点「打印一张测试页」验证出纸。</p>';
+  return h;
+}
+function ippFind(btn){
+  var hostEl = $('#cIppHost');
+  var host = (hostEl ? hostEl.value : '').trim();
+  if(!host){ toast('先填 Linux 电脑的 IP 或计算机名', 'warn'); if(hostEl) hostEl.focus(); return; }
+  var slot = $('#resIpp');
+  act(btn, '正在查找共享…', function(){
+    return api('ipp_discover', {host: host}).then(function(r){
+      if(!r.ok){ slot.innerHTML = resultHTML(r); return; }
+      var d = r.data || {};
+      var items = d.items || [];
+      var h = '<div class="rcard" style="margin-top:0"><h5>对方 Linux 共享的打印机 <em>' + esc(d.host || host) + '</em></h5>';
+      if(items.length) h += ippQueueHTML(d.host || host, items, 'resIpp');
+      else h += '<p class="muted small" style="margin:0">' + esc(r.message || '没有找到共享打印机') + '</p>';
+      h += '</div>';
+      if(r.advice && r.advice.length) h += '<div class="advice-list" style="margin-top:12px">' + r.advice.map(adviceHTML).join('') + '</div>';
+      slot.innerHTML = h;
+      if(!items.length) toast('631 能连上，但没有列出共享打印机', 'warn');
+    });
+  });
+}
+function ippAdd(btn, host, queue, model, driver, slotId){
+  host = String(host || '').trim(); queue = String(queue || '').trim(); driver = String(driver || '').trim();
+  if(!host || !queue){ toast('主机地址和队列名都要填', 'warn'); return; }
+  var slot = $('#' + (slotId || 'resIpp'));
+  var pname = 'UOS共享-' + queue;
+  confirmBox({
+    title:'连接 Linux 共享打印机',
+    html:'将从 <code>' + esc(host) + '</code> 添加 Linux 共享队列 <code>' + esc(queue) + '</code>：<br><br>' +
+      'Windows 打印机名称：<code>' + esc(pname) + '</code>（这个端口已连接过则直接复用已有打印机）<br>' +
+      '驱动：<code>' + esc(driver || '自动选择（优先 Microsoft IPP Class Driver）') + '</code><br>' +
+      '端口：<code>http://' + esc(host) + ':631/printers/' + esc(queue) + '</code>（IPP / CUPS）' +
+      '<br><br>点确认后约 5–15 秒完成。第一次连接时 Windows 会先试探性连接一下，属正常。',
+    okText:'连接并添加', danger:false
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在连接并添加，约 10 秒…', function(){
+      return api('ipp_add', {host: host, queue: queue, model: model || '', driver: driver || ''}).then(function(r){
+        if(slot){
+          var html = resultHTML(r);
+          if(r.ok){
+            var nm = ((r.data || {}).name) || pname;
+            html += '<div class="btn-row" style="margin-top:4px"><button type="button" class="btn btn-ghost btn-sm" data-test-page="' + esc(nm) + '">打印一张测试页</button></div>';
+            toast('已连接：' + nm, 'ok');
+          }
+          slot.innerHTML = html;
+        }
+        loadStatus(false); loadPorts();
+      });
+    });
+  });
+}
+function ippManual(btn){
+  var host = ($('#cIppHost') ? $('#cIppHost').value : '').trim();
+  var queue = ($('#cIppQueue') ? $('#cIppQueue').value : '').trim();
+  var driver = ($('#cIppDriver') ? $('#cIppDriver').value : '') || '';
+  if(!host){ toast('先填 Linux 电脑的 IP 或计算机名', 'warn'); $('#cIppHost').focus(); return; }
+  if(!queue){ toast('填对方 Linux 上的共享队列名，例如 Canon-LBP3000', 'warn'); $('#cIppQueue').focus(); return; }
+  ippAdd(btn, host, queue, '', driver, 'resIpp');
+}
+function proTestPage(btn, name){
+  act(btn, '正在发送测试页…', function(){
+    return api('test_page', {name: name}).then(function(r){
+      toast(r.ok ? ('测试页已发给「' + name + '」，看看打印机出不出纸') : ('测试页没发出去：' + (r.error || r.message || '')), r.ok ? 'ok' : 'err');
+    });
+  });
+}
+
 /* ------------------------------------------------------------------ 连通探测 */
 function runProbe(btn){
   var host = $('#probeHost').value.trim();
@@ -1834,6 +1953,7 @@ function renderProbe(r){
   slot.classList.remove('empty');
   if(!r.ok){ slot.innerHTML = resultHTML(r); return; }
   var d = r.data || {}; var adv = r.advice || []; var ports = d.ports || [];
+  S.probeHost = d.host || S.probeHost;
   var openN = ports.filter(function(p){ return p.open; }).length;
   var worst = adv.some(function(a){ return a.level === 'err'; }) ? 'err' : (adv.some(function(a){ return a.level === 'warn'; }) ? 'warn' : 'ok');
   var h = '<div class="verdict verdict-' + worst + '"><div class="verdict-mark">' + (openN ? String(openN) : '!') + '</div><div class="verdict-txt"><h3>' + esc(d.host) + (d.resolved && d.resolved.length && d.resolved[0] !== d.host ? ' · ' + esc(d.resolved[0]) : '') + '</h3><p>ping ' + (d.ping ? '通' : '不通') + (d.pingMs != null ? '（' + d.pingMs + ' ms）' : '') + ' · ' + openN + ' / ' + ports.length + ' 个打印端口开放</p></div><div class="verdict-meta"><span>探测时间</span><b>' + nowHM() + '</b></div></div>';
@@ -1844,6 +1964,10 @@ function renderProbe(r){
   }).join('');
   h += '</div>';
   if(adv.length) h += '<div class="advice-list">' + adv.map(adviceHTML).join('') + '</div>';
+  if(d.cups && d.cups.length){
+    h += '<div class="rcard" style="margin-top:14px"><h5>对方 Linux 上共享的打印机（631 / IPP）<em>点一下就连上</em></h5>' +
+      ippQueueHTML(d.host, d.cups, 'probeIppRes') + '<div class="result-slot" id="probeIppRes"></div></div>';
+  }
   if(r.lines && r.lines.length) h += '<div class="rcard"><h5>原始结果 <em>' + esc(d.host) + '</em></h5>' + r.lines.map(function(l){ return '<div class="kv-row"><span class="mono" style="font-size:12px">' + esc(l) + '</span></div>'; }).join('') + '</div>';
   slot.innerHTML = h;
 }
@@ -2108,7 +2232,7 @@ var ERR_CATS = [
   {k:'job', t:'打不出 / 卡住'},
   {k:'system', t:'服务 / 权限 / 网络'},
   {k:'local', t:'本机找不到打印机'},
-  {k:'linux', t:'Linux 客户端'}
+  {k:'linux', t:'Linux 打印'}
 ];
 var ERR_WHERE = {
   host:{t:'在主机处理', c:'w-host'},
@@ -2260,6 +2384,15 @@ var ERROR_BOOK = [
      '共享名只用英文字母和数字，例如 HP1020。',
      '还不行：确认以管理员身份运行，且打印服务在运行。'
    ], goto:'host', label:'去主机端修复'},
+  {code:'无错误码', title:'对方是 Linux（统信 UOS / 麒麟等）共享的打印机，Windows 连不上（只有 631 开着）', where:'client', cat:'linux',
+   kw:'linux uos 统信 麒麟 631 ipp cups 共享 445 9100 都不通 对方是linux 免驱动 canon lbp3000 打印机',
+   cause:'Linux 的 CUPS 共享打印机只开 IPP（631），不走 Windows 的 SMB 445 或 RAW 9100；Windows 端也不用装佳能 / 惠普驱动，用系统自带的 Microsoft IPP Class Driver 就行。',
+   steps:[
+     '到「Windows 客户端 → 方式 C（Linux 共享 / IPP）」，填对方 Linux 的 IP，点「查找共享打印机」。',
+     '列表里点要连接的那台（例如 Canon-LBP3000），确认后程序会自动建 IPP 端口并添加打印机，约 10 秒。',
+     '连好后点「打印一张测试页」验证出纸；平时打印时选「UOS共享-队列名」。',
+     '连不上：确认对方 CUPS 里那台打印机是 Shared / Accepting Jobs；在对方 Linux 上打开 http://对方IP:631/printers/ 能看到队列。'
+   ], goto:'client', label:'去方式 C 连接'},
   {code:'无错误码', title:'Linux（统信 UOS / 麒麟 / Deepin / Ubuntu）连不上 Windows 共享', where:'linux', cat:'linux',
    kw:'linux uos 麒麟 deepin ubuntu deb lpd ipp socket 共享',
    cause:'主机没启用 LPD 服务或没放行端口，或共享名不合规、地址写法不对。',
@@ -2369,7 +2502,10 @@ function go(page){
   $('#crumbTitle').textContent = CRUMB[page][1];
   $('#content').scrollTop = 0;
   if(page === 'host'){ loadPorts(); loadShares(); }
-  if(page === 'client' && !S.driversLoaded) loadDrivers();
+  if(page === 'client'){
+    if(!S.driversLoaded) loadDrivers();
+    if(S.probeHost && $('#cIppHost') && !$('#cIppHost').value) $('#cIppHost').value = S.probeHost;
+  }
   if(page === 'errors') renderErrorBook();
   if(page === 'drivers'){ loadVaultInstalled().then(loadDriverDir); }
   if(page === 'logs'){ renderLogs(); loadLogs().then(renderLogs); }
@@ -2437,6 +2573,10 @@ document.addEventListener('click', function(e){
   if(qc){ quickCompat(qc); return; }
   var goEl = t.closest('[data-goto]');
   if(goEl){ go(goEl.dataset.goto); return; }
+  var ippAddEl = t.closest('[data-ipp-add]');
+  if(ippAddEl){ ippAdd(ippAddEl, ippAddEl.dataset.host, ippAddEl.dataset.queue, ippAddEl.dataset.model || '', '', ippAddEl.dataset.ippSlot || 'resIpp'); return; }
+  var testEl = t.closest('[data-test-page]');
+  if(testEl){ proTestPage(testEl, testEl.dataset.testPage); return; }
   var chip = t.closest('.chip[data-act="status"]');
   if(chip){ loadStatus(true); return; }
   var cp = t.closest('[data-copy]');
@@ -2479,6 +2619,8 @@ $$('#aHost, #aShare').forEach(function(el){
   el.addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#btnAddShare').click(); });
 });
 $('#uShare').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#btnBuildUos').click(); });
+$('#cIppHost').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#btnIppFind').click(); });
+$('#cIppQueue').addEventListener('keydown', function(e){ if(e.key === 'Enter') $('#btnIppManual').click(); });
 
 /* 按钮绑定 */
 $('#btnOverview').addEventListener('click', function(){ runOverview(this); });
@@ -2528,6 +2670,8 @@ $('#btnTest445').addEventListener('click', function(){ test445(this); });
 $('#btnCred').addEventListener('click', function(){ setCred(this, 'add'); });
 $('#btnCredDel').addEventListener('click', function(){ setCred(this, 'delete'); });
 $('#btnAddIp').addEventListener('click', function(){ addIp(this); });
+$('#btnIppFind').addEventListener('click', function(){ ippFind(this); });
+$('#btnIppManual').addEventListener('click', function(){ ippManual(this); });
 $('#btnProbe').addEventListener('click', function(){ runProbe(this); });
 $('#btnBuildUos').addEventListener('click', function(){ buildUos(this); });
 $('#btnExportKit').addEventListener('click', function(){ exportKit(this); });
@@ -2568,7 +2712,7 @@ window.addEventListener('error', function(e){ logClient('界面脚本错误：' 
 var WZ = {
   page: 'home',
   host: { printers: [], selected: 0, touchedShare: false, loaded: false, running: false },
-  client: { host: '', ports: {}, shares: [], mode: 'host', drivers: null, busy: false, lastShare: '' },
+  client: { host: '', ports: {}, shares: [], mode: 'host', drivers: null, busy: false, lastShare: '', cupsOk: false, ippItems: [], lastQueue: '', lastModel: '' },
   fix: { running: false },
   local: { running: false },
   home: null, detectedAt: 0, detecting: false
@@ -3082,6 +3226,7 @@ function wzClientFind(){
       var tags = [];
       if(it.ports.indexOf(445) >= 0) tags.push('共享 ✓');
       if(it.ports.indexOf(9100) >= 0) tags.push('直连 ✓');
+      if(it.ports.indexOf(631) >= 0 && it.ports.indexOf(445) < 0) tags.push('Linux共享 ✓');
       return '<button type="button" class="wz-pick" data-wz-act="pick-host" data-ip="' + esc(it.ip) + '"><span class="mono">' + esc(it.ip) + '</span><span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + '<span class="arr">选它 →</span></span></button>';
     }).join('') + '</div>';
   });
@@ -3109,6 +3254,7 @@ function wzClientNext(hostArg){
   }
   var C = WZ.client;
   C.host = host; C.ports = {}; C.shares = []; C.busy = false; C.directDriver = '';
+  C.cupsOk = false; C.ippItems = []; C.lastQueue = ''; C.lastModel = '';
   wzClientMainHTML('<h2 class="wz-h">正在检查对方电脑…</h2><p class="wz-sub"><span class="wz-spin"></span>正在连接 ' + esc(host) + '，看它能从哪条路连上…</p>');
   api('probe', {host: host}).then(function(r){
     if(!r.ok){
@@ -3118,6 +3264,7 @@ function wzClientNext(hostArg){
     var ports = {};
     (((r.data || {}).ports) || []).forEach(function(p){ if(p.open) ports[p.port] = true; });
     C.ports = ports;
+    C.cupsOk = !!((r.data || {}).cupsOk);
     wzClientDecide();
   });
 }
@@ -3125,7 +3272,9 @@ function wzClientNext(hostArg){
 function wzClientDecide(){
   var C = WZ.client;
   if(C.ports[445]){ wzClientShareStep(); return; }
+  if(C.ports[631] && (C.cupsOk || !C.ports[9100])){ wzClientIppStep(); return; }
   if(C.ports[9100]){ wzClientDirectStep('对方电脑开着直接打印口（9100），可以绕过共享直接连。'); return; }
+  if(C.ports[631]){ wzClientIppStep(); return; }
   wzClientNotFound();
 }
 
@@ -3221,10 +3370,16 @@ function wzClientShareFail(r, share){
   h += '<div class="wz-row" style="gap:8px;margin-bottom:8px"><input id="wzCredUser" placeholder="对方电脑的账号（如 Administrator）" autocomplete="off" spellcheck="false" style="padding:10px 12px;font-size:14px"><input id="wzCredPass" type="password" placeholder="对方电脑的密码" autocomplete="new-password" style="padding:10px 12px;font-size:14px"></div>';
   h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="connect-cred" data-share="' + esc(share || '') + '">用这个账号再连一次 →</button></div>';
 
+  var altNo = 3;
   if(C.ports[9100]){
-    h += '<hr class="wz-hr"><h3 style="font-size:16px;font-weight:800;margin:0 0 6px">办法 3：绕开共享，直接连</h3>';
+    h += '<hr class="wz-hr"><h3 style="font-size:16px;font-weight:600;margin:0 0 6px">办法 ' + (altNo++) + '：绕开共享，直接连</h3>';
     h += '<p class="wz-small" style="margin-top:0">对方开着直接打印口，不用共享也能连。</p>';
     h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="go-direct">改走直接连接 →</button></div>';
+  }
+  if(C.ports[631]){
+    h += '<hr class="wz-hr"><h3 style="font-size:16px;font-weight:600;margin:0 0 6px">办法 ' + altNo + '：对方是 Linux 共享打印机（IPP / 631）</h3>';
+    h += '<p class="wz-small" style="margin-top:0">对方开着 IPP 打印通道（631），直接列出 Linux 上共享的打印机连接，不用共享名、不用账号密码，也不用装厂商驱动。</p>';
+    h += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="go-ipp">改走 Linux 共享（IPP）→</button></div>';
   }
 
   h += '<hr class="wz-hr"><div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 换个地址重试</button><button type="button" class="wz-btn ghost" data-wz-act="pro-client">看详细诊断</button></div>';
@@ -3350,6 +3505,103 @@ function wzConnectDirect(btn){
   });
 }
 
+/* ---- 对方是 Linux（统信 UOS / 麒麟等）共享打印机：CUPS / IPP（631） ---- */
+function ippManualWizardHTML(){
+  return '<details class="wz-manual"><summary>列表里没有 / 想手动填？点这里输入队列名</summary>' +
+    '<div style="margin-top:10px"><label class="wz-field"><span>队列名（Linux 打印管理器里显示的打印机名称）</span><input id="wzIppQueue" placeholder="例如 Canon-LBP3000" autocomplete="off" spellcheck="false"></label>' +
+    '<button type="button" class="wz-btn" data-wz-act="connect-ipp-manual">用这个队列名连接 →</button>' +
+    '<p class="wz-small">队列名可以在 Linux 上打开 http://对方IP:631/printers/ 查看。</p></div></details>';
+}
+function wzIppListHTML(items){
+  var h = '<p class="wz-small" style="margin:0 0 8px"><b>对方共享了这些打印机，点一下要连接的那台：</b></p><div class="wz-list">';
+  h += items.map(function(it){
+    var tags = [];
+    if(it.serverDefault) tags.push('默认');
+    if(it.state) tags.push(it.state);
+    if(it.shared === false) tags.push('未共享');
+    if(it.accepting === false) tags.push('未接受任务');
+    var sub = [];
+    if(it.model) sub.push(it.model);
+    if(it.driver && it.driver !== it.model && (!it.model || it.driver.indexOf(it.model) !== 0)) sub.push(it.driver);
+    if(ippBlocked(it)) sub.push('对方 Linux 上需先恢复「已共享 / 接受任务」');
+    return '<button type="button" class="wz-pick" data-wz-act="connect-ipp" data-queue="' + esc(it.name) + '" data-model="' + esc(it.model || '') + '"' + (ippBlocked(it) ? ' disabled' : '') + '>' +
+      '<span><b>' + esc(it.name) + '</b><span class="sub">' + esc(sub.join(' · ') || 'Linux 共享队列') + '</span></span>' +
+      '<span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + (ippBlocked(it) ? '' : '<span class="arr">连接它 →</span>') + '</span></button>';
+  }).join('') + '</div>';
+  h += '<p class="wz-tiny">连上后 Windows 里显示为「UOS共享-队列名」，用系统自带的 IPP 通用驱动，不用装佳能 / 惠普驱动。</p>';
+  return h;
+}
+function wzClientIppStep(){
+  var C = WZ.client;
+  C.mode = 'ipp'; C.busy = false; C.ippItems = [];
+  wzClientMainHTML(
+    '<h2 class="wz-h">对方是 Linux 共享打印机</h2>' +
+    '<p class="wz-sub">地址 <b class="mono">' + esc(C.host) + '</b> 开着 IPP 打印通道（631）。Linux（统信 UOS / 麒麟等）共享的打印机就走这条路：不用装厂商驱动，也不用去修共享。</p>' +
+    '<div class="wz-card" id="wzIppCard"><p class="wz-small" style="margin:0"><span class="wz-spin"></span>正在读取对方共享的打印机…</p></div>'
+  );
+  api('ipp_discover', {host: C.host}).then(function(r){
+    var box = $('#wzIppCard'); if(!box) return;
+    var items = ((r.data || {}).items) || [];
+    C.ippItems = items;
+    if(!r.ok){
+      box.innerHTML = '<div class="wz-done bad"><h3>没读到对方共享的打印机</h3><p>' + esc(r.error || r.message || '') + '</p></div>' + ippManualWizardHTML() +
+        '<div class="wz-actions" style="margin-top:14px"><button type="button" class="wz-btn" data-wz-act="client-retry-ipp">再试一次</button><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button></div>';
+      return;
+    }
+    if(!items.length){
+      box.innerHTML = '<div class="wz-done bad"><h3>631 能连上，但对方还没共享打印机</h3><p>对方 Linux 的 CUPS 在运行，可是里面没有共享出来的打印机队列。请对方在 Linux 的「打印管理器」里把打印机共享出来（或在 CUPS 网页里确认队列是 Shared / 正在接受任务），再点「再试一次」。</p></div>' + ippManualWizardHTML() +
+        '<div class="wz-actions" style="margin-top:14px"><button type="button" class="wz-btn" data-wz-act="client-retry-ipp">再试一次</button><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button></div>';
+      return;
+    }
+    if(items.length === 1 && !ippBlocked(items[0])){
+      C.lastQueue = items[0].name; C.lastModel = items[0].model || '';
+      box.innerHTML = '<p class="wz-small" style="margin:0"><span class="wz-spin"></span>只找到一台「' + esc(items[0].name) + '」，正在自动连接，约 10 秒…</p>';
+      wzConnectIpp(items[0].name, items[0].model || '', null);
+      return;
+    }
+    box.innerHTML = wzIppListHTML(items) + ippManualWizardHTML() +
+      '<div class="wz-actions" style="margin-top:14px"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button></div>';
+  });
+}
+function wzConnectIpp(queue, model, btn){
+  var C = WZ.client;
+  if(C.busy) return;
+  queue = String(queue || '').trim();
+  if(!queue){ toast('队列名是空的', 'warn'); return; }
+  C.busy = true; C.mode = 'ipp'; C.lastQueue = queue; C.lastModel = model || '';
+  var box = $('#wzIppCard');
+  if(box){
+    box.innerHTML = '<p class="wz-small" style="margin:0"><span class="wz-spin"></span>正在连接「' + esc(queue) + '」，约 10 秒…</p>';
+  } else {
+    wzClientMainHTML('<h2 class="wz-h">正在连接「' + esc(queue) + '」…</h2><p class="wz-sub"><span class="wz-spin"></span>正在创建 IPP 端口并添加打印机，约 10 秒…</p>');
+  }
+  api('ipp_add', {host: C.host, queue: queue, model: C.lastModel}).then(function(r){
+    C.busy = false;
+    if(r.ok){ wzClientDone(r); return; }
+    wzClientIppFail(r, queue);
+  });
+}
+function wzClientIppFail(r, queue){
+  var C = WZ.client; C.mode = 'fail-ipp';
+  var stepsHtml = '';
+  (r.advice || []).forEach(function(a){
+    stepsHtml += '<p style="margin:8px 0 0;font-size:14.5px;color:var(--ink-2);line-height:1.8"><b>' + esc(a.title || '') + '：</b>' + esc(a.text || '') + '</p>';
+    if(a.steps && a.steps.length){
+      stepsHtml += '<ol style="margin:6px 0 0 20px;line-height:1.85;font-size:14px">' + a.steps.map(function(s){ return '<li>' + esc(typeof s === 'string' ? s : (s.text || '')) + '</li>'; }).join('') + '</ol>';
+    }
+  });
+  var h = '<div class="wz-card" style="border-left:4px solid var(--red)">';
+  h += '<h2 class="wz-h" style="font-size:24px;margin-bottom:6px">没连上：' + esc(queue) + '</h2>';
+  h += '<p class="wz-sub" style="margin-bottom:8px">' + esc(r.message || '连接失败') + '</p>';
+  h += '<div class="wz-done bad" style="margin-top:0">' + (stepsHtml || '<p>' + esc(r.error || '') + '</p>') + '</div>';
+  h += '<div class="wz-actions" style="margin-top:14px"><button type="button" class="wz-btn" data-wz-act="connect-ipp-retry" data-queue="' + esc(queue) + '">再试一次</button>' +
+       '<button type="button" class="wz-btn ghost" data-wz-act="client-retry-ipp">← 重新读取对方打印机</button>' +
+       '<button type="button" class="wz-btn ghost" data-wz-act="client-back">换个地址</button></div>';
+  h += '<p class="wz-tiny" style="margin-top:12px">技术细节（可截图发给懂电脑的人）：</p><p class="wz-tech">' + esc(r.error || r.message || '') + '</p>';
+  h += '</div>';
+  wzClientMainHTML(h);
+}
+
 function wzClientNotFound(){
   var C = WZ.client;
   C.mode = 'notfound';
@@ -3362,7 +3614,7 @@ function wzClientNotFound(){
        '<li><b>对方开共享了吗？</b>让对方点第 2 个大按钮，再点「一键配置好」。</li>' +
        '</ol>';
   h += '<div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button><button type="button" class="wz-btn ghost" data-wz-act="pro-client">看详细诊断</button></div>';
-  h += '<p class="wz-tiny" style="margin-top:12px">技术细节：' + (C.ports[515] ? '对方开着 LPD 515，但没开共享 445 / 9100；请让对方运行本程序第 2 个大按钮。' : '445 和 9100 都连不上（对方没开共享，或不在同一个网络）。') + '</p>';
+  h += '<p class="wz-tiny" style="margin-top:12px">技术细节：' + (C.ports[515] ? '对方开着 LPD 515，但没开共享 445 / 9100 / 631；请让对方运行本程序第 2 个大按钮。' : '445、9100、631 都连不上（对方没开机 / 没开共享，或不在同一个网络）。') + '</p>';
   h += '</div>';
   wzClientMainHTML(h);
 }
@@ -3424,6 +3676,15 @@ document.getElementById('wiz').addEventListener('click', function(e){
   else if(a === 'connect-cred'){ wzConnectCred(actEl.getAttribute('data-share'), actEl); }
   else if(a === 'go-direct'){ wzClientDirectStep(''); }
   else if(a === 'connect-direct'){ wzConnectDirect(actEl); }
+  else if(a === 'go-ipp'){ wzClientIppStep(); }
+  else if(a === 'connect-ipp'){ wzConnectIpp(actEl.getAttribute('data-queue'), actEl.getAttribute('data-model') || '', actEl); }
+  else if(a === 'connect-ipp-manual'){
+    var iq = (($('#wzIppQueue') || {}).value || '').trim();
+    if(!iq){ toast('先填队列名', 'warn'); return; }
+    wzConnectIpp(iq, '', actEl);
+  }
+  else if(a === 'connect-ipp-retry'){ wzConnectIpp(actEl.getAttribute('data-queue'), WZ.client.lastModel || '', actEl); }
+  else if(a === 'client-retry-ipp'){ wzClientIppStep(); }
   else if(a === 'client-back'){ wzClientBack(); }
   else if(a === 'client-again'){ wzClientBack(); }
   else if(a === 'test-page'){ wzTestPage(actEl.getAttribute('data-name'), actEl); }

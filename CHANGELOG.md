@@ -6,6 +6,48 @@
 
 ---
 
+## v1.3.0-beta.5 — 2026-12-29
+
+**主题：新增「Windows 连 Linux（统信 UOS / 麒麟等）共享打印机」全链路——CUPS / IPP（631）自动发现队列、一键连接、自动驱动（Microsoft IPP Class Driver）、测试页；此前工具只覆盖 Windows→Windows 与 Linux→Windows，用户实测「Linux 共享 + 只有 631 开着」时向导直接误报没找到，专业模式也无处可走。**
+
+### 起因（2026-12-29 现场实测）
+
+- 现场：Windows 10 电脑，对方是统信 UOS（CUPS 2.3.0），445 / 515 / 9100 全关、仅 631（IPP）开放；共享了 `Canon-LBP3000`（Canon LBP2900 CAPT）与 `P3300DN-unknown` 两台。
+- 实测可用路径：`Add-Printer -ConnectionName http://IP:631/printers/队列` 触发 Windows 创建 Internet Port（没驱动时会报错但端口已建）→ 用本机已有的 `Microsoft IPP Class Driver` 在端口上 `Add-Printer` → 打印测试页，CUPS 作业 completed、实体机出纸；Windows 端**不需要**装佳能 CAPT 驱动，由 Linux 端 CUPS 过滤驱动转换。
+- 旧版为何失败：向导探测发现 445 / 9100 不通就直接进「没找到对方电脑」，完全没看 631；连通探测把 631 指引到「Linux 连接卡」（方向是 Linux 连 Windows，反了）；Windows 客户端页只有方式 A（SMB）与方式 B（9100 / LPR），没有 IPP；局域网扫描也不扫 631。
+
+### 本轮改动
+
+1. **后端新增 IPP 发现与连接 API**
+   - `api_probe`：631 开放时顺手直连 `http://IP:631/printers/` 解析 CUPS 队列（标题、机型、状态），结论改为「找到 N 台 Linux 共享打印机（CUPS / IPP）」，并返回 `data.cups` 列表；探测页直接渲染队列「点一下就连上」。
+   - `api_ipp_discover`：校验主机 + TCP 631 + 解析 CUPS 列表页与队列详情页，返回每台队列的机型、Linux 驱动、连接串、状态（`Idle` / `Shared` / `Accepting Jobs` / 默认队列）；被 CUPS 认证拦截（401/403）会如实说明。HTTP 请求用 `ProxyHandler({})` 直连，绕开系统 / 环境变量代理。
+   - `api_ipp_add`：校验后创建 / 复用 Internet Port `http://主机:631/printers/队列`，选驱动（型号能对上用本机厂商驱动，否则 `Microsoft IPP Class Driver`），`Add-Printer` 并写入修改台账（可单项还原：删打印机 + 清端口）。
+   - 新增 PowerShell `IPP_ADD_PRINTER_PS`：端口不存在时最多 3 次 `Add-Printer -ConnectionName` 触发建 Internet Port（Windows 只认这种方式建 HTTP 端口）；若试探连接时系统自动加了打印机，移除后按本程序命名与驱动重建；同名自动加 ` (2)`。
+   - `api_discover` 局域网扫描加入 631 端口；`api_overview` 把 HTTP 端口计入网络打印端口。
+2. **专业模式**
+   - 「Windows 客户端」新增 **方式 C：Linux 共享（IPP / CUPS）**——填 IP →「查找共享打印机」→ 列出队列（机型、状态、未共享 / 未接受任务会标灰禁点）→ 确认 → 连接 →「打印一张测试页」。
+   - 折叠区支持手动填队列名 + 手动选驱动；驱动下拉自动带出本机已装驱动（含 `Microsoft IPP Class Driver`）。
+   - 连通探测 631 结论与队列列表可直接连接；`data-goto` 到客户端页会自动带上刚才探测的主机。
+3. **傻瓜向导**
+   - `wzClientDecide`：445 → 共享；否则 631 且 CUPS 识别成功（或没有 9100）→ IPP；否则 9100 → 直连；否则 631 → IPP；全无才「没找到」。
+   - 新增 `wzClientIppStep`：自动列出对方 Linux 共享的打印机，**只有一台自动连**；多台点一下即连；连接失败给出分步排查（对方 631 / 队列 Shared、Accepting Jobs / 重试一次）；支持手动队列名。
+   - 共享失败页若 631 可用，追加「改走 Linux 共享（IPP）」办法；「找一找网络里的打印机」结果给 Linux 主机打「Linux共享 ✓」标签。
+4. **错误速查**：新增 1 条「对方是 Linux（统信 UOS 等）共享的打印机，Windows 连不上（只有 631 开着）」，共 22 条；分类改名「Linux 打印」。搜索 `631` / `uos` / `ipp` 可直接命中。
+5. **文档**：README、产品需求（§20）、开发与维护手册（D21–D23 与踩坑）同步；版本号三处升至 `1.3.0-beta.5`。
+
+### 验证情况
+
+- 真机（本机 Windows 10 + 现场真 UOS 主机）：
+  - `api_ipp_discover` 实测列出 `Canon-LBP3000`（Canon LBP2900 CAPT，Idle / Shared / Accepting）与 `P3300DN-unknown`（Pantum P3305DN Series PCL，Server Default / Shared / Accepting）。
+  - `api_ipp_add` 新队列路径（临时接 `P3300DN-unknown`）：自动选 `Microsoft IPP Class Driver`、建端口、添加成功、台账记录 1 条；随即用 `api_restore` 还原成功（打印机移除、端口清掉、台账清空）。
+  - `api_ipp_add` 已存在路径（`Canon-LBP3000`，即先前手工接通的 `UOS共享-Canon LBP3000`）：返回 already 与正确打印机名；不存在的队列返回 NO_PORT 友好提示。
+  - 无头 Edge + CDP 实测：探测页 631 结论与 2 台队列按钮、客户端页方式 C 查找 / 确认弹窗 / 已连接结果 / 测试页按钮、向导「主页 → 连其他电脑 → 输入 IP → 自动进入 Linux 共享列表 → 点 Canon → 连上了」全链路通过，控制台无报错；截图核对方式 C 与向导列表观感。
+  - 早前手工路径（同一套命令）已发测试页并出纸，CUPS 作业 completed。
+- 自检：`python tools/selfcheck.py` 10 项全过（24 段内嵌 PowerShell 语法、内联 JS、版本一致性）。
+- 仍未实测：不带 `Microsoft IPP Class Driver` 的旧 Windows（如 Win7 / 早于 Win10 1809）、非中文 CUPS 页面、队列名含非 ASCII、CUPS 要求认证的场景；打包后的 beta.5 exe 全流程待在真实桌面复测（源码开发服务已实测）。
+
+---
+
 ## v1.3.0-beta.4 — 2026-12-26
 
 **主题：界面整体切换为 Google / Material 风格（蓝白为主、朱红只留给错误与破坏性操作）；按 9 张截图批注收尾——建议按钮对齐、主机端兼容项按体检状态排序、单卡页去编号、左右等高、驱动仓库去代词、打开文件夹不再无限弹窗、日志自动清理、toast 改单条 Snackbar、向导品牌副标题删除。**

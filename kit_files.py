@@ -22,6 +22,9 @@ KIT_FILES["00_先看我.txt"] = """PRINT-KIT 打印急救包 · 先看我
   3) SMB 怎么都连不上 / HP 跨系统打不出
      -> 全部改走 9100 或 IPP，绕开共享
      -> 客户端用 02_Win客户端\\加9100端口打印机.bat
+  4) 主机是 Linux（统信 UOS / 麒麟等），客户端是 Windows，且对方只有 631 开着
+     -> 用本程序：Windows 客户端 -> 方式 C（Linux 共享 / IPP），自动列队列、一键连
+     -> 没有本程序时看 02_Win客户端\\连Linux共享打印机说明.txt（免装厂商驱动）
 
 【三条铁律】
   - 所有 .bat 都要右键「以管理员身份运行」
@@ -43,7 +46,8 @@ PRINT-KIT/
 │   └── 开启LPD和共享.reg
 ├── 02_Win客户端/
 │   ├── 加共享打印机.bat
-│   └── 加9100端口打印机.bat
+│   ├── 加9100端口打印机.bat
+│   └── 连Linux共享打印机说明.txt
 ├── 03_Linux客户端/
 │   └── 打印管理器操作卡.txt
 ├── 04_离线驱动/                    放各品牌官网下载的驱动包
@@ -361,6 +365,49 @@ echo 驱动请选 "HP Universal Printing PCL 5" 或 PCL 6。
 echo ------------------------------------------
 echo.
 pause
+"""
+
+KIT_FILES["02_Win客户端/连Linux共享打印机说明.txt"] = """【Windows 连接 Linux（统信 UOS / 麒麟 / Deepin / Ubuntu）共享的打印机】
+
+先看现象：对方 Linux 只开 631（IPP / CUPS），445、515、9100 都不通——这是正常的，
+不要再去修 SMB 共享或 9100 直连。Windows 端也不需要装佳能 / 惠普 / 奔图驱动。
+
+一、有本程序（打印急救箱 exe）时，最省事：
+  1. 打开本程序 -> 专业模式 -> Windows 客户端 -> 方式 C：Linux 共享（IPP / CUPS）
+  2. 填对方 Linux 的 IP -> 查找共享打印机 -> 列表里点要连接的那台 -> 确认
+  3. 连好后点「打印一张测试页」；平时打印选「UOS共享-队列名」
+  （傻瓜向导：点「连其他电脑的打印机」填 IP，也会自动列出 Linux 共享的打印机。）
+
+二、没有本程序时，手动备用（需要管理员 PowerShell）：
+  1. 先在浏览器打开 http://Linux的IP:631/printers/
+     确认能看到共享队列名（例如 Canon-LBP3000），且队列状态是 Shared / Accepting Jobs。
+  2. 以管理员身份打开 PowerShell，按实际 IP 和队列名执行：
+
+       $url = "http://Linux的IP:631/printers/队列名"
+       try { Add-Printer -ConnectionName $url -ErrorAction Stop } catch { }
+       Get-PrinterPort | Where-Object { $_.Name -eq $url }
+
+     说明：第 2 行报错没关系，它是在让 Windows 建立 Internet 端口；
+           第 3 行能看到 http://... 的 Internet Port 才算成功。
+     如果第 3 行没有，再执行一次第 2 行（Windows 首次会试探性连接一次）。
+
+       Add-Printer -Name "UOS共享-队列名" -DriverName "Microsoft IPP Class Driver" -PortName $url
+
+  3. 控制面板 -> 设备和打印机 -> 找到「UOS共享-队列名」-> 右键「打印机属性」
+     -> 「打印测试页」。能出纸即完成。
+  4. 不想用了：删除这台打印机即可，它占用的 Internet 端口会一起消失。
+
+三、原理（为什么这样能行）：
+  Linux 的共享打印机由 CUPS 提供 IPP 服务（631 端口），Windows 用系统自带的
+  Microsoft IPP Class Driver 把文档发给 CUPS，再由 Linux 端已经装好的
+  Canon CAPT / 奔图等过滤驱动转换成打印机语言——所以 Windows 端不用装厂商驱动。
+
+四、连不上时排查：
+  - 浏览器打不开 http://Linux的IP:631/printers/ -> 对方没开机 / 不在同一网络 / CUPS 没运行
+  - 能打开但队列标着「未共享 / 暂停 / 拒绝任务」-> 让对方在 Linux 打印管理器里恢复共享
+  - 弹出要账号密码 -> 对方 CUPS 开了认证，让对方在打印共享设置里关掉认证
+  - 本机没有 Microsoft IPP Class Driver（很老的 Windows）-> 先装厂商 Windows 驱动，
+    在最后一步把 -DriverName 换成该驱动名称
 """
 
 KIT_FILES["03_Linux客户端/打印管理器操作卡.txt"] = """【Linux 连接 Windows 共享打印机（UOS / 麒麟 / Deepin / Ubuntu）】

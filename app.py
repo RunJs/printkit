@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.4
+打印急救箱 PrintKit v1.3.0-beta.5
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -14,6 +14,7 @@ import argparse
 import base64
 import ctypes
 import datetime
+import html as html_lib
 import ipaddress
 import json
 import os
@@ -28,6 +29,8 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
@@ -38,7 +41,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.4"
+VERSION = "1.3.0-beta.5"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -510,6 +513,39 @@ try {
   else { Out-Json @{ ok = $false; error = '连接命令返回成功，但系统中查不到新打印机（共享名可能不存在，或驱动未下发）' } }
 """ + CATCH_TAIL
 
+IPP_ADD_PRINTER_PS = r"""
+$url = $env:PK_URL; $pname = $env:PK_PNAME; $drv = $env:PK_DRIVER
+try {
+  $all = @(Get-Printer -ErrorAction SilentlyContinue)
+  $onPort = @($all | Where-Object { "$($_.PortName)" -eq $url } | Select-Object -First 1)
+  if($onPort.Count -gt 0){ Out-Json @{ ok = $true; already = $true; name = "$($onPort[0].Name)"; port = "$($onPort[0].PortName)"; driver = "$($onPort[0].DriverName)"; status = "$($onPort[0].PrinterStatus)" }; exit 0 }
+  $d = @(Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { "$($_.Name)" -eq $drv } | Select-Object -First 1)
+  if($d.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_DRIVER'; error = "系统中没有已安装的驱动：$drv" }; exit 0 }
+  $name2 = $pname
+  if(-not $name2){ $name2 = 'UOS共享打印机' }
+  if(@($all | Where-Object { "$($_.Name)" -eq $name2 }).Count -gt 0){
+    $i = 2
+    while(@($all | Where-Object { "$($_.Name)" -eq "$name2 ($i)" }).Count -gt 0){ $i = $i + 1 }
+    $name2 = "$name2 ($i)"
+  }
+  $pt = @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object { "$($_.Name)" -eq $url } | Select-Object -First 1)
+  if($pt.Count -eq 0){
+    for($try = 0; $try -lt 3 -and $pt.Count -eq 0; $try++){
+      try { Add-Printer -ConnectionName $url -ErrorAction Stop | Out-Null } catch {}
+      Start-Sleep -Milliseconds 600
+      $pt = @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object { "$($_.Name)" -eq $url } | Select-Object -First 1)
+    }
+    $auto = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { "$($_.PortName)" -eq $url } | Select-Object -First 1)
+    if($auto.Count -gt 0){ try { Remove-Printer -Name "$($auto[0].Name)" -ErrorAction SilentlyContinue } catch {} }
+  }
+  if($pt.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_PORT'; error = "没能连上对方的 IPP 打印服务（无法创建 Internet 端口）。请确认对方 Linux 已开机、631 端口可达，并且 CUPS 里这台打印机已共享且正在接受任务。" }; exit 0 }
+  Add-Printer -Name $name2 -DriverName $drv -PortName $url -ErrorAction Stop
+  Start-Sleep -Milliseconds 700
+  $np = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { "$($_.Name)" -eq $name2 } | Select-Object -First 1)
+  if($np.Count -gt 0){ Out-Json @{ ok = $true; already = $false; name = "$($np[0].Name)"; port = "$($np[0].PortName)"; driver = "$($np[0].DriverName)"; status = "$($np[0].PrinterStatus)" } }
+  else { Out-Json @{ ok = $false; error = '添加命令已执行，但系统里查不到这台打印机，可能被回滚' } }
+""" + CATCH_TAIL
+
 SET_REG_PS = r"""
 $path = $env:PK_REG_PATH; $name = $env:PK_REG_NAME; $val = [int]$env:PK_REG_VAL
 try {
@@ -964,6 +1000,251 @@ def _uuid_token(n=16):
 
 
 # --------------------------------------------------------------------------
+# Linux 共享打印机（CUPS / IPP，631 端口）发现与连接
+#   统信 UOS / 麒麟等 Linux 共享打印机通常只开 631（IPP），445 / 515 / 9100 全关；
+#   Windows 端不需要装 Canon / HP 驱动：系统自带的 Microsoft IPP Class Driver 即可，
+#   由 Linux 端 CUPS 的过滤驱动转成打印机语言。
+# --------------------------------------------------------------------------
+def _clean_host(raw):
+    """容错：允许粘贴 http://192.168.1.20:631/printers/xxx，只取主机部分。"""
+    s = _s(raw)
+    s = re.sub(r"^[A-Za-z][A-Za-z0-9+.\-]*://", "", s)
+    s = s.split("/")[0].strip()
+    if s.count(":") == 1:
+        s = s.split(":")[0].strip()
+    return s
+
+
+def _cups_get(host, path, timeout=6.0):
+    """直连 CUPS Web（显式绕过系统/环境变量代理），返回 (状态码, 文本, URL)。"""
+    url = "http://%s:631%s" % (host, path)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, headers={"User-Agent": "PrintKit/" + VERSION, "Accept": "text/html"})
+    try:
+        resp = opener.open(req, timeout=timeout)
+        code = getattr(resp, "status", None) or resp.getcode()
+        ctype = resp.headers.get("Content-Type", "")
+        raw = resp.read(600000)
+        try:
+            resp.close()
+        except Exception:
+            pass
+    except urllib.error.HTTPError as exc:
+        return int(exc.code or 0), "", url
+    except Exception:
+        return 0, "", url
+    text = raw.decode("utf-8", "replace")
+    if "charset=gb" in (ctype or "").lower():
+        text = raw.decode("gbk", "replace")
+    return int(code or 0), text, url
+
+
+def _html_to_text(s):
+    s = re.sub(r"<script\b[^>]*>.*?</script>", " ", s or "", flags=re.I | re.S)
+    s = re.sub(r"<style\b[^>]*>.*?</style>", " ", s, flags=re.I | re.S)
+    s = re.sub(r"<br\s*/?>", " ", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = html_lib.unescape(s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _cups_parse_list(html_text, host):
+    """解析 CUPS 2.x 的 /printers/ 页面（Queue Name / Description / Location / Make and Model / Status）。"""
+    items = []
+    seen = set()
+
+    def _mk(name, vals):
+        return {
+            "name": name,
+            "description": vals[1] if len(vals) > 1 else "",
+            "location": vals[2] if len(vals) > 2 else "",
+            "model": vals[3] if len(vals) > 3 else "",
+            "state": vals[4] if len(vals) > 4 else "",
+            "driver": "", "connection": "", "accepting": None, "shared": None, "serverDefault": False,
+            "url": "http://%s:631/printers/%s" % (host, urllib.parse.quote(name, safe="")),
+            "path": "/printers/" + urllib.parse.quote(name, safe=""),
+        }
+
+    table = re.search(r'<table[^>]*summary="printer list"[^>]*>(.*?)</table>', html_text or "", re.I | re.S)
+    scope = table.group(1) if table else (html_text or "")
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", scope, re.I | re.S):
+        if re.search(r"<th\b", row, re.I):
+            continue
+        cells = re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)
+        if not cells:
+            continue
+        a = re.search(r'<a[^>]+href="/printers/([^"#?]+)"[^>]*>(.*?)</a>', cells[0], re.I | re.S)
+        name = urllib.parse.unquote(_html_to_text(a.group(1) if a else cells[0])).strip()
+        if not name or not valid_queue(name) or name in seen:
+            continue
+        seen.add(name)
+        items.append(_mk(name, [_html_to_text(c) for c in cells]))
+    if not items:
+        # 兜底：表格结构异常时只从链接里认队列名
+        for a in re.finditer(r'<a[^>]+href="/printers/([^"#?]+)"[^>]*>(.*?)</a>', html_text or "", re.I | re.S):
+            name = urllib.parse.unquote(_html_to_text(a.group(1))).strip()
+            if name and valid_queue(name) and name not in seen:
+                seen.add(name)
+                items.append(_mk(name, []))
+    return items
+
+
+def _cups_apply_detail(item, detail_html):
+    """从单个队列页面补齐：状态（Idle, Accepting Jobs, Shared…）、驱动、连接、描述。"""
+    text = _html_to_text(detail_html)
+    m = re.search(r"\(((?:Idle|Stopped|Processing|Paused|Printing)(?:,[^()]*)?)\)", text, re.I)
+    if m:
+        st = m.group(1)
+        toks = [t.strip().lower() for t in st.split(",") if t.strip()]
+        if toks:
+            item["state"] = toks[0].capitalize()
+            item["stateText"] = st
+            item["accepting"] = ("accepting jobs" in toks)
+            item["shared"] = ("shared" in toks)
+            item["serverDefault"] = ("server default" in toks)
+    m = re.search(r"Description:\s*(.*?)\s+Location:\s*(.*?)\s+Driver:\s*(.*?)\s+Connection:\s*(.*?)\s+(?:Defaults:|Interface:|$)", text)
+    if m:
+        desc, loc, drv, conn = [x.strip() for x in m.groups()]
+        if desc:
+            item["description"] = desc
+        if loc:
+            item["location"] = loc
+        if drv:
+            item["driver"] = drv
+            if not item.get("model"):
+                item["model"] = drv
+        if conn:
+            item["connection"] = conn
+    elif not item.get("driver"):
+        m = re.search(r"Driver:\s*(.*?)\s*(?:Connection:|Defaults:|$)", text)
+        if m and m.group(1).strip():
+            item["driver"] = m.group(1).strip()
+    return item
+
+
+def _cups_queues(host, timeout=5.0, enrich=True):
+    """读取对方 CUPS 共享的打印机列表；不向外抛异常。"""
+    code, body, _url = _cups_get(host, "/printers/", timeout=timeout)
+    if code in (401, 403):
+        return {"ok": False, "code": "AUTH", "error": "对方 CUPS 需要登录才能查看共享列表（HTTP %d）。请在 Linux 的 CUPS 打印共享设置里允许匿名查看打印队列（共享打印一般不要求认证）。" % code}
+    if code != 200 or not body:
+        return {"ok": False, "code": "HTTP", "error": "打不开对方 CUPS 的打印机列表（http://%s:631/printers/，HTTP %s）。请确认对方是 Linux 且 CUPS 正在运行。" % (host, code or "无响应")}
+    items = _cups_parse_list(body, host)
+    if enrich:
+        for it in items[:10]:
+            c2, b2, _u = _cups_get(host, it["path"], timeout=min(timeout, 3.5))
+            if c2 == 200 and b2:
+                _cups_apply_detail(it, b2)
+    return {"ok": True, "items": items}
+
+
+def _pick_ipp_driver(model, queue, driver_items):
+    """选 Windows 端驱动：型号对得上就用本机厂商驱动；否则用系统自带 IPP 通用驱动。"""
+    names = [str(d.get("name") or "") for d in _filter_real_drivers(driver_items)]
+    cls = ""
+    for n in names:
+        if n.strip().lower() == "microsoft ipp class driver":
+            cls = n
+            break
+    text = model or queue or ""
+    toks = set(t.lower() for t in re.findall(r"[A-Za-z0-9]+", text) if len(t) >= 3 and re.search(r"\d", t))
+    if toks:
+        for n in names:
+            if n == cls:
+                continue
+            nl = n.lower()
+            if any(t in nl for t in toks):
+                return n
+    if cls:
+        return cls
+    brand = _guess_brand(text)
+    if brand:
+        for n in names:
+            if brand.lower() in n.lower():
+                return n
+    return names[0] if names else ""
+
+
+def api_ipp_discover(a):
+    host = _clean_host(a.get("host"))
+    if not valid_host(host):
+        return {"ok": False, "message": "主机地址不合法", "error": "请填对方 Linux 电脑的 IP 或计算机名，例如 192.168.1.20。"}
+    opened, _ms = tcp_open(host, 631, 1.2)
+    if not opened:
+        return {"ok": False, "message": "对方的 631 端口不通",
+                "error": "连不上 %s 的 IPP 端口（TCP 631）。请确认对方 Linux 电脑开着、没有休眠、和本机在同一网络。" % host,
+                "advice": [{"level": "err", "title": "为什么走 631", "text": "Linux（统信 UOS / 麒麟等）共享打印机走的是 CUPS / IPP（631），不是 Windows 的 SMB 445，也不是 RAW 9100；445、9100 不通是正常的。"}]}
+    res = _cups_queues(host, timeout=5.0, enrich=True)
+    if not res.get("ok"):
+        return {"ok": False, "message": "没读到对方共享的打印机", "error": res.get("error") or "CUPS 没有返回打印机列表"}
+    items = res.get("items") or []
+    log_info("IPP 发现 %s：%d 台共享打印机（%s）" % (host, len(items), "、".join([x["name"] for x in items[:6]]) or "无"))
+    if not items:
+        return {"ok": True, "message": "631 能连上，但对方 CUPS 里没有共享的打印机队列",
+                "data": {"host": host, "items": []},
+                "advice": [{"level": "warn", "title": "怎么回事", "text": "对方可能还没在 Linux 的「打印管理器」里共享打印机，或队列名不是英文数字。在 Linux 上打开 http://127.0.0.1:631/printers/ 确认队列存在并处于 Shared / Accepting Jobs 状态。"}]}
+    return {"ok": True, "message": "在 %s 上找到 %d 台共享打印机" % (host, len(items)), "data": {"host": host, "items": items}}
+
+
+def api_ipp_add(a):
+    host = _clean_host(a.get("host"))
+    queue = _s(a.get("queue"))
+    pname = _s(a.get("name"))
+    driver = _s(a.get("driver"))
+    model = _s(a.get("model"))
+    if not valid_host(host):
+        return {"ok": False, "message": "主机地址不合法", "error": "请填对方 Linux 电脑的 IP 或计算机名，例如 192.168.1.20。"}
+    if not valid_queue(queue):
+        return {"ok": False, "message": "共享队列名不合法", "error": "队列名即 Linux 打印管理器里显示的打印机名称，只允许字母、数字、点、下划线、短横线（例如 Canon-LBP3000）。"}
+    if not pname:
+        pname = ("UOS共享-" + queue)[:78]
+    if not valid_printer_name(pname):
+        return {"ok": False, "message": "打印机名称不合法", "error": "打印机名称不能包含 \\ / : * ? \" < > |，也不能以空格或点结尾。"}
+    url = "http://%s:631/printers/%s" % (host, urllib.parse.quote(queue, safe=""))
+    opened, _ms = tcp_open(host, 631, 1.2)
+    if not opened:
+        return {"ok": False, "message": "对方的 631 端口不通",
+                "error": "连不上 %s：631。对方 Linux 可能关机、休眠了，或 CUPS 没有运行。" % host,
+                "advice": [{"level": "err", "title": "为什么走 631", "text": "Linux 共享打印机走 CUPS / IPP（631 端口），不用去修 SMB 445 或 9100。"}]}
+    if not driver:
+        dres = run_ps(DRIVERS_PS, timeout=30)
+        driver = _pick_ipp_driver(model, queue, dres.get("items") or [])
+        if not driver:
+            return {"ok": False, "message": "找不到可用的打印驱动",
+                    "error": "系统里既没有 Microsoft IPP Class Driver，也没有可用的厂商驱动。",
+                    "advice": [{"level": "warn", "title": "去驱动仓库装驱动", "text": "把驱动包放进驱动包文件夹并安装，或让 Windows 更新找驱动后再试。", "goto": "drivers", "label": "去驱动仓库"}]}
+    res = run_ps(IPP_ADD_PRINTER_PS, timeout=120, env={"PK_URL": url, "PK_PNAME": pname, "PK_DRIVER": driver})
+    if res.get("ok"):
+        nm = res.get("name") or pname
+        drv = res.get("driver") or driver
+        already = bool(res.get("already"))
+        lines = ["打印机：%s" % nm, "端口：%s（IPP / CUPS）" % url, "对方队列：%s" % queue, "驱动：%s" % drv, "状态：%s" % (res.get("status") or "Normal")]
+        log_ok("连接 Linux 共享打印机%s：%s -> %s（%s）" % ("（已存在）" if already else "成功", nm, url, drv))
+        if not already:
+            ledger_add("printer", "添加 Linux 共享打印机：%s" % nm,
+                       "IPP 端口 %s（%s）" % (url, drv), {"name": nm, "port": url, "queue": queue})
+        msg = ("这台 Linux 共享打印机已经连接过：%s" % nm) if already else ("打印机已添加：%s" % nm)
+        return {"ok": True, "message": msg, "lines": lines,
+                "advice": [{"level": "info", "title": "下一步", "text": "点「打印一张测试页」或右键该打印机 →「打印机属性」→「打印测试页」，能出纸即完成。第一次打印若提示输入账号密码，是对方 CUPS 开了认证，需要在 Linux 的打印管理器里关掉认证再试。"}],
+                "data": {"name": nm, "printer": res, "port": url, "url": url, "queue": queue, "driver": drv, "already": already}}
+    err = res.get("error") or "未知错误"
+    code = res.get("code") or ""
+    log_err("连接 Linux 共享打印机失败：%s %s -> %s" % (queue, host, err))
+    advice = []
+    if code == "NO_PORT":
+        advice.append({"level": "err", "title": "对方没有接受这次连接", "text": "本机没能建立 IPP 端口。按顺序试：",
+                       "steps": [_step("确认对方 Linux 开着、和本机在同一网络，并能访问 http://%s:631/printers/。" % host),
+                                 _step("在对方 Linux 的打印管理器或 CUPS 网页里，确认这台打印机已共享（Shared）且正在接受任务（Accepting Jobs），没有被暂停或拒绝任务。"),
+                                 _step("Windows 第一次连接时系统会先试探一次，有时重试一次就成功：再点一次「连接它」。")]})
+    elif code == "NO_DRIVER":
+        advice.append({"level": "warn", "title": "驱动未安装", "text": "把驱动包放进「驱动仓库」并安装 .inf，或让 Windows 更新找驱动后再选。", "goto": "drivers", "label": "去驱动仓库"})
+    else:
+        diag = diagnose(err, res.get("hresult") or "")
+        advice.append({"level": "err", "title": "系统返回：%s" % diag["title"], "text": "原始报错：%s" % err, "steps": diag["steps"]})
+    return {"ok": False, "message": "连接 Linux 共享打印机失败", "error": err, "advice": advice, "data": {"code": code, "url": url}}
+
+
+# --------------------------------------------------------------------------
 # API 处理函数
 # --------------------------------------------------------------------------
 def api_status(a):
@@ -1019,12 +1300,13 @@ def api_overview(a):
     real_printers = _real_printers(printers)
     shared_printers = [p for p in real_printers if p.get("shared")]
     net_ports = [p for p in ports if p.get("host")]
+    ipp_ports = [p for p in ports if str(p.get("name") or "").lower().startswith("http") and ":631/" in str(p.get("name") or "")]
     if shared_printers:
         role = "host"
         role_text = "主机端：已共享 %d 台打印机" % len(shared_printers)
-    elif net_ports:
+    elif net_ports or ipp_ports:
         role = "client"
-        role_text = "客户端：已配置 %d 个 IP 打印端口" % len(net_ports)
+        role_text = "客户端：已配置 %d 个网络打印端口" % (len(net_ports) + len(ipp_ports))
     else:
         role = "host"
         role_text = "单机 / 待配置：还没有共享打印机，也没有 IP 端口"
@@ -1099,11 +1381,26 @@ def api_probe(a):
         opened, ms = tcp_open(host, port, 1.0)
         results.append({"port": port, "label": label, "open": opened, "ms": ms})
     opened_ports = {r["port"] for r in results if r["open"]}
+    cups = []
+    cups_ok = False
+    if 631 in opened_ports:
+        # 631 开着：顺手看一眼是不是 Linux 的 CUPS 共享（只列队列，不逐台取详情）
+        cr = _cups_queues(host, timeout=2.5, enrich=False)
+        if cr.get("ok"):
+            cups_ok = True
+            cups = cr.get("items") or []
     verdict = []
     if 9100 in opened_ports:
         verdict.append({"level": "ok", "title": "9100 可用：优先走 IP 直连（RAW 9100）", "text": "不依赖 SMB 共享，跨系统最稳，老 HP 也适用。", "goto": "client", "label": "去 IP 直连"})
     if 631 in opened_ports:
-        verdict.append({"level": "ok", "title": "631 可用：支持 IPP 打印", "text": "Windows 可用 IPP 端口；Linux 可用 ipp://主机IP:631/printers/共享名。", "goto": "uos", "label": "查看 Linux 连接卡"})
+        if cups_ok:
+            verdict.append({"level": "ok", "title": "631 可用：找到 %d 台 Linux 共享打印机（CUPS / IPP）" % len(cups),
+                            "text": "这就是 Linux（统信 UOS / 麒麟等）共享出来的打印机：Windows 可直接走 IPP 连接，不用装厂商驱动，也不用修 SMB。在下方列表点「连接它」，或到「Windows 客户端 → 方式 C」。",
+                            "goto": "client", "label": "去方式 C（IPP）"})
+        else:
+            verdict.append({"level": "ok", "title": "631 可用：支持 IPP 打印",
+                            "text": "对方可能是 Linux（统信 UOS / 麒麟）共享打印机。到「Windows 客户端 → 方式 C」填这个 IP，程序会自动列出共享队列并连接；Linux 客户端可用 ipp://主机IP:631/printers/共享名。",
+                            "goto": "client", "label": "去方式 C（IPP）"})
     if 515 in opened_ports:
         verdict.append({"level": "ok", "title": "515 可用：支持 LPD 打印", "text": "Linux（UOS / 麒麟 / Deepin / Ubuntu）走 lpd://主机IP/共享名；Windows 也可建 LPR 端口。", "goto": "uos", "label": "查看 Linux 连接卡"})
     if 445 in opened_ports:
@@ -1117,7 +1414,7 @@ def api_probe(a):
         lines.append("%s %d（%s）%s" % ("开放" if r["open"] else "关闭", r["port"], r["label"], ("  %d ms" % r["ms"]) if r["ms"] is not None else ""))
     log_info("连通探测 %s：%s" % (host, "；".join(lines)))
     return {"ok": True, "message": "探测完成：%s" % host, "lines": lines, "advice": verdict,
-            "data": {"host": host, "resolved": resolved, "ping": ping_ok, "pingMs": ping_ms, "ports": results}}
+            "data": {"host": host, "resolved": resolved, "ping": ping_ok, "pingMs": ping_ms, "ports": results, "cups": cups, "cupsOk": cups_ok}}
 
 
 def api_drivers(a):
@@ -1549,7 +1846,7 @@ def _local_ipv4s():
 
 
 def api_discover(a):
-    """扫描本机所在 /24 网段，找出开着 445 / 9100 / 515 的电脑（帮普通用户找主机）。"""
+    """扫描本机所在 /24 网段，找出开着 445 / 9100 / 515 / 631 的电脑（帮普通用户找主机，含 Linux CUPS 服务器）。"""
     if not IS_WINDOWS:
         return {"ok": False, "message": "仅支持 Windows", "error": "仅支持 Windows"}
     local = _local_ipv4s()
@@ -1573,7 +1870,7 @@ def api_discover(a):
         ok, _ = tcp_open(ip, port, 0.32)
         return (ip, port) if ok else None
 
-    tasks = [(ip, port) for ip in targets for port in (445, 9100, 515)]
+    tasks = [(ip, port) for ip in targets for port in (445, 9100, 515, 631)]
     found = {}
     try:
         with ThreadPoolExecutor(max_workers=192) as pool:
@@ -2626,6 +2923,8 @@ ACTIONS = {
     "create_port": api_create_port,
     "add_ip_printer": api_add_ip_printer,
     "add_share_printer": api_add_share_printer,
+    "ipp_discover": api_ipp_discover,
+    "ipp_add": api_ipp_add,
     "set_credential": api_set_credential,
     "host_compat": api_host_compat,
     "enable_lpd": api_enable_lpd,
