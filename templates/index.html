@@ -467,7 +467,7 @@ details.fold>summary:hover{color:var(--ink)}
   .advice-list>.advice{grid-template-columns:minmax(0,1fr) auto}
 }
 
-/* ---------- 傻瓜向导 ---------- */
+/* ---------- 简易向导 ---------- */
 body.wiz-on{overflow:auto}
 body.wiz-on .app{display:none}
 .wiz{display:none;min-height:100vh;flex-direction:column;background:var(--bg)}
@@ -597,6 +597,17 @@ body.wiz-on .wiz{display:flex}
 .wz-pick.active .arr{color:var(--green)}
 .wz-pick .sub{display:block;font-size:13px;font-weight:500;color:var(--muted);margin-top:2px}
 @media (max-width:760px){ .wz-duo{grid-template-columns:1fr} }
+/* ---------- v1.3.0-beta.6：测试页确认 / 已连好 / 缓存清理 ---------- */
+.wz-test-confirm{margin-top:2px;font-size:14.5px;color:var(--ink-2);line-height:1.8}
+.wz-test-confirm .wz-actions{margin-top:8px}
+.wz-verified{color:var(--green-ink);font-size:15px;line-height:1.8}
+.wz-testfail{font-size:14.5px;color:var(--ink-2);line-height:1.8}
+.wz-testfail ol{margin:6px 0 4px 20px;font-size:14px;line-height:1.85}
+.wz-spool-box{margin-top:16px;border-top:1px dashed var(--line-2);padding-top:14px}
+.wz-pick.static{cursor:default}
+.wz-pick.static:hover{border-color:var(--line);background:var(--surface);box-shadow:none}
+.wz-done .wz-manual{margin-top:12px}
+.wz-done .wz-manual summary{color:var(--primary-ink)}
 </style>
 </head>
 <body class="wiz-on">
@@ -624,7 +635,7 @@ body.wiz-on .wiz{display:flex}
     </nav>
     <div class="side-foot">
       <div class="side-note">离线 · 不联网 · 不上传</div>
-      <button type="button" class="btn-exit" id="btnWizard" style="margin-bottom:8px">← 返回傻瓜向导</button>
+      <button type="button" class="btn-exit" id="btnWizard" style="margin-bottom:8px">← 返回简易向导</button>
       <button type="button" class="btn-exit" id="btnExit">退出程序</button>
     </div>
   </aside>
@@ -682,7 +693,10 @@ body.wiz-on .wiz{display:flex}
             <div class="card-b">
               <div class="mini-status" id="hostSpooler">正在读取打印服务状态…</div>
               <button type="button" class="btn btn-danger" id="btnClearQueue">清空队列并重启服务</button>
+              <p class="hint" style="margin:12px 0 8px">文件管理器打开 <code>C:\Windows\System32\spool\PRINTERS</code> 提示「拒绝访问」，或队列总是清不掉：用管理员权限直接清空里面的全部文件（保留文件夹）。</p>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnClearSpool">清空 PRINTERS 全部文件（保留文件夹）</button>
               <div class="result-slot" id="resClear"></div>
+              <div class="result-slot" id="resSpool"></div>
             </div>
           </article>
 
@@ -1002,7 +1016,7 @@ body.wiz-on .wiz{display:flex}
 </div>
 
 
-<!-- ================= 傻瓜向导（默认入口） ================= -->
+<!-- ================= 简易向导（默认入口） ================= -->
 <div id="wiz" class="wiz">
   <header class="wz-top">
     <div class="wz-brand">
@@ -1043,7 +1057,12 @@ body.wiz-on .wiz{display:flex}
         <summary>打印机卡住了、打不出纸 / 队列里有任务卡着</summary>
         <div class="wz-fold-body">
           <p class="wz-small" style="margin-top:0">这一步要顺手看看打印机：是不是卡纸、缺纸、没开电源。点按钮会清空卡住的队列并重启打印服务。</p>
-          <button type="button" class="wz-btn ghost" id="wzHomeFixBtn">打开「清空队列 + 重启打印服务」</button>
+          <div class="wz-actions">
+            <button type="button" class="wz-btn" id="wzHomeFixBtn">打开「清空队列 + 重启打印服务」</button>
+            <button type="button" class="wz-btn ghost" id="wzHomeSpoolBtn">一键清空 PRINTERS 文件夹（保留文件夹）</button>
+          </div>
+          <div id="wzHomeSpoolRes" class="wz-tiny" style="margin-top:10px"></div>
+          <p class="wz-tiny" style="margin:8px 0 0">清的是 <code>C:\Windows\System32\spool\PRINTERS</code> 里的全部文件，文件夹保留；正在排队的文档会丢失。文件管理器提示「拒绝访问」时用这个按钮。</p>
         </div>
       </details>
       <div class="wz-home-foot">
@@ -1065,8 +1084,8 @@ body.wiz-on .wiz{display:flex}
           <label class="wz-field" id="wzHostShareField" style="margin:0 0 2px"><span>共享名（只用英文字母、数字、短横线；对方连接时填这个）</span>
             <input id="wzHostShare" placeholder="例如 HP1020" autocomplete="off" spellcheck="false"></label>
         </div>
-        <label class="wz-check" style="margin-top:16px"><input type="checkbox" id="wzHostCompat" checked>
-          <span><b>同时兼容老版本 Windows（Win7 / 旧电脑）</b><em>会放宽本机共享安全设置（仅内网办公环境用）；改前自动备份注册表，可还原。</em></span>
+        <label class="wz-check" style="margin-top:16px"><input type="checkbox" id="wzHostCompat">
+          <span><b>同时兼容老版本 Windows（Win7 / 旧电脑）</b><em>只有对方是老系统、连不上时才需要勾。会放宽本机共享安全设置（仅内网办公环境用）；改前自动备份注册表，可还原。</em></span>
         </label>
         <ul class="wz-steps" id="wzHostSteps" hidden></ul>
         <button type="button" class="wz-big" id="wzHostGo">一键配置好 <span class="arr">→</span></button>
@@ -1105,10 +1124,16 @@ body.wiz-on .wiz{display:flex}
         <hr class="wz-hr">
         <button type="button" class="wz-big" id="wzFixGo">一键修复：清空队列 + 重启打印服务 <span class="arr">→</span></button>
         <div id="wzFixResult"></div>
+        <div class="wz-spool-box">
+          <p class="wz-small" style="margin:0 0 8px"><b>资源管理器提示「拒绝访问」/ 缓存总是清不掉？</b><br>直接清空 <code>C:\Windows\System32\spool\PRINTERS</code> 里的<b>全部文件</b>（文件夹保留），停打印服务 → 清文件 → 重新启动服务。正在排队的文档会丢失。</p>
+          <button type="button" class="wz-btn ghost" id="wzSpoolGo">一键清空 PRINTERS 文件夹（保留文件夹）</button>
+          <div id="wzSpoolRes" class="wz-tiny" style="margin-top:8px"></div>
+        </div>
       </div>
       <div class="wz-card" id="wzFixTestCard" hidden style="margin-top:16px">
         <h3 style="margin:0 0 6px;font-size:16px;font-weight:800">打印一张测试页</h3>
         <div id="wzFixPrinters" class="wz-list"></div>
+        <div id="wzDoneMsg" class="wz-tiny" style="margin-top:8px"></div>
       </div>
     </section>
 
@@ -1144,7 +1169,7 @@ function fmtSize(n){ n = Number(n)||0; if(n < 1024) return n + ' B'; if(n < 1048
 
 /* ------------------------------------------------------------------ 基础状态 */
 var S = { active:'home', status:null, overview:null, drivers:null, shares:null, driverDir:null, logs:[], uosText:'', uosInfo:null, exited:false, driversLoaded:false, vaultPrinters:[], compatChecked:[], probeHost:'' };
-var LOGGED = {overview:1, probe:1, clear_queue:1, create_port:1, add_ip_printer:1, add_share_printer:1, ipp_add:1, set_credential:1, host_compat:1, enable_lpd:1, firewall:1, spooler_auto:1, export_kit:1, install_inf:1, save_text:1, open_dir:0, drivers:0, ports:0, shares:0, driver_dir:0, status:0, logs:0, log_client:0, ping:0, bye:0, exit:1, printers:0, share_printer:1, discover:0, remote_shares:0, ipp_discover:0, test_page:1, host_prepare:1};
+var LOGGED = {overview:1, probe:1, clear_queue:1, clear_spool:1, create_port:1, add_ip_printer:1, add_share_printer:1, ipp_add:1, set_credential:1, host_compat:1, enable_lpd:1, firewall:1, spooler_auto:1, export_kit:1, install_inf:1, save_text:1, open_dir:0, drivers:0, ports:0, shares:0, driver_dir:0, status:0, logs:0, log_client:0, ping:0, bye:0, exit:1, printers:0, share_printer:1, discover:0, remote_shares:0, ipp_discover:0, test_page:1, host_prepare:1};
 
 function toast(msg, kind){
   var box = $('#toasts');
@@ -1680,6 +1705,24 @@ function clearQueue(btn){
   });
 }
 
+function clearSpoolPro(btn){
+  confirmBox({
+    title:'清空打印缓存文件夹（PRINTERS）',
+    html:'将停止 Print Spooler，删除 <code>C:\\Windows\\System32\\spool\\PRINTERS</code> 里的<b>全部文件</b>（文件夹保留），然后重新启动打印服务。<br><br>正在排队的文档会丢失；打印机、驱动、端口设置都不会动。',
+    okText:'清空并重启服务', danger:true
+  }).then(function(ok){
+    if(!ok) return;
+    act(btn, '正在清空打印缓存…', function(){
+      return api('clear_spool').then(function(r){
+        $('#resSpool').innerHTML = resultHTML(r);
+        if(r.ok) toast('PRINTERS 文件夹已清空，打印服务已重启', 'ok');
+        else toast(r.error || r.message || '清空失败', 'err');
+        loadStatus(false);
+      });
+    });
+  });
+}
+
 function createPort(btn){
   var ip = $('#portIp').value.trim();
   var kindBtn = $('#portKind .seg-btn.active');
@@ -1829,14 +1872,14 @@ function addIp(btn){
   var target = kind === 'lpr' ? (ip + ' · LPR 队列 ' + queue) : (ip + ':' + port);
   confirmBox({
     title:'添加 IP 直连打印机',
-    html:'将在本机添加一台打印机：<br><code>' + esc(name) + '</code><br>指向 <code>' + esc(target) + '</code><br>驱动 <code>' + esc(driver) + '</code><br><br>如果端口不存在会先创建端口。',
+    html:'将在本机添加一台打印机：<br><code>' + esc(name) + '</code><br>指向 <code>' + esc(target) + '</code><br>驱动 <code>' + esc(driver) + '</code><br><br>如果端口不存在会先创建端口；如果本机已有打印机指向同一个 IP，程序不会重复添加。',
     okText:'创建并添加', danger:false
   }).then(function(ok){
     if(!ok) return;
     act(btn, '正在创建端口并添加…', function(){
       return api('add_ip_printer', {ip: ip, port: port, kind: kind, queue: queue, name: name, driver: driver}).then(function(r){
         $('#resIp').innerHTML = resultHTML(r);
-        if(r.ok) toast('打印机已添加', 'ok');
+        if(r.ok) toast((r.data && (r.data.existing || r.data.already)) ? '本机已经连好这台打印机，未重复添加' : '打印机已添加', 'ok');
         loadStatus(false); loadPorts();
       });
     });
@@ -1853,6 +1896,7 @@ function ippQueueHTML(host, items, slotId){
   items.forEach(function(it){
     var tags = [];
     var bad = [];
+    if(it.existingName) tags.push('本机已连');
     if(it.serverDefault) tags.push('默认');
     if(it.state) tags.push(it.state);
     if(it.shared === false){ tags.push('未共享'); bad.push('未共享'); }
@@ -1862,12 +1906,19 @@ function ippQueueHTML(host, items, slotId){
     if(it.driver && it.driver !== it.model && (!it.model || it.driver.indexOf(it.model) !== 0)) sub.push('Linux 驱动：' + it.driver);
     if(it.description && it.description !== it.name) sub.push(it.description);
     if(it.location && it.location !== 'unknown') sub.push('位置：' + it.location);
+    if(it.existingName){
+      sub.push('本机已经连好「' + it.existingName + '」' + (it.connection ? '（' + it.connection + '）' : '') + '：同一台打印机，不用重复添加');
+      h += '<div class="wz-pick static"><span><b>' + esc(it.name) + '</b><span class="sub">' + esc(sub.join(' · ')) + '</span></span>' +
+        '<span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') +
+        '<button type="button" class="btn btn-ghost btn-sm" data-test-page="' + esc(it.existingName) + '">打印测试页</button></span></div>';
+      return;
+    }
     if(bad.length) sub.push('状态异常：' + bad.join('、') + '（对方 Linux 上需先恢复「已共享 / 接受任务」）');
     h += '<button type="button" class="wz-pick" data-ipp-add="1" data-ipp-slot="' + esc(slotId) + '" data-host="' + esc(host) + '" data-queue="' + esc(it.name) + '" data-model="' + esc(it.model || '') + '"' + (bad.length ? ' disabled' : '') + '>' +
       '<span><b>' + esc(it.name) + '</b><span class="sub">' + esc(sub.join(' · ') || 'Linux 共享队列') + '</span></span>' +
       '<span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + (bad.length ? '' : '<span class="arr">连接它 →</span>') + '</span></button>';
   });
-  h += '</div><p class="hint">连上后 Windows 里显示为「UOS共享-队列名」，用系统自带 IPP 通用驱动，不用装佳能 / 惠普驱动；连好点「打印一张测试页」验证出纸。</p>';
+  h += '</div><p class="hint">连上后 Windows 里显示为「UOS共享-队列名」，用系统自带 IPP 通用驱动，不用装佳能 / 惠普驱动；连好点「打印一张测试页」验证出纸。本机已经连好同一台打印机的队列不会重复添加。</p>';
   return h;
 }
 function ippFind(btn){
@@ -1898,7 +1949,7 @@ function ippAdd(btn, host, queue, model, driver, slotId){
   confirmBox({
     title:'连接 Linux 共享打印机',
     html:'将从 <code>' + esc(host) + '</code> 添加 Linux 共享队列 <code>' + esc(queue) + '</code>：<br><br>' +
-      'Windows 打印机名称：<code>' + esc(pname) + '</code>（这个端口已连接过则直接复用已有打印机）<br>' +
+      'Windows 打印机名称：<code>' + esc(pname) + '</code>（如果本机已经连过同一台打印机，程序会直接告诉你，不会重复添加）<br>' +
       '驱动：<code>' + esc(driver || '自动选择（优先 Microsoft IPP Class Driver）') + '</code><br>' +
       '端口：<code>http://' + esc(host) + ':631/printers/' + esc(queue) + '</code>（IPP / CUPS）' +
       '<br><br>点确认后约 5–15 秒完成。第一次连接时 Windows 会先试探性连接一下，属正常。',
@@ -1911,8 +1962,9 @@ function ippAdd(btn, host, queue, model, driver, slotId){
           var html = resultHTML(r);
           if(r.ok){
             var nm = ((r.data || {}).name) || pname;
+            var ex = !!(r.data && (r.data.existing || r.data.already));
             html += '<div class="btn-row" style="margin-top:4px"><button type="button" class="btn btn-ghost btn-sm" data-test-page="' + esc(nm) + '">打印一张测试页</button></div>';
-            toast('已连接：' + nm, 'ok');
+            toast(ex ? ('本机已经连好：' + nm + '，未重复添加') : ('已连接：' + nm), 'ok');
           }
           slot.innerHTML = html;
         }
@@ -2425,7 +2477,15 @@ var ERROR_BOOK = [
      '在 Windows 设置里删掉这台打印机，再重新添加一次。',
      '到「驱动仓库」装厂商完整驱动包（或让 Windows 更新自动找），装完再添加。',
      '还不行：换一个已装好的匹配驱动，用方式 B 添加。'
-   ], goto:'drivers', label:'去驱动仓库'}
+   ], goto:'drivers', label:'去驱动仓库'},
+  {code:'无错误码', title:'打开 C:\\Windows\\System32\\spool\\PRINTERS 提示「拒绝访问」/ 打印缓存清不掉', where:'host', cat:'system',
+   kw:'PRINTERS spool 拒绝访问 权限 缓存 清不掉 卡住 文件夹 无法打开 队列 打印服务',
+   cause:'这个文件夹只有管理员和系统账户能完全访问，普通权限的资源管理器或第三方文件管理器打开就会报「拒绝访问」；正在排队的坏任务也会占用它。',
+   steps:[
+     '不要用文件管理器手动删。点下面的按钮到「主机端修复」，用程序的管理员权限一键清空：停打印服务 → 删除里面的全部文件 → 文件夹保留 → 重启服务。',
+     '简易向导里也可以：首页最下面展开「打印机卡住了」→ 点「一键清空 PRINTERS 文件夹（保留文件夹）」。',
+     '仍提示拒绝访问：确认程序是以管理员身份运行的（弹窗点了「是」）；还不行就重启电脑后再点一次。'
+   ], goto:'host', label:'去一键清空打印缓存'}
 ];
 var ERR_STATE = {cat:'all', q:''};
 
@@ -2515,7 +2575,7 @@ function go(page){
 }
 
 /* ------------------------------------------------------------------ 修改记录（v1.2 可查可还原） */
-var LEDGER_KIND = {firewall:'防火墙', compat:'兼容设置', share:'共享', printer:'打印机', port:'端口', lpd:'LPD 服务', driver:'驱动'};
+var LEDGER_KIND = {firewall:'防火墙', compat:'兼容设置', share:'共享', printer:'打印机', port:'端口', lpd:'LPD 服务', driver:'驱动', queue:'打印缓存'};
 var LEDGER_RESTORABLE = {firewall:1, compat:1, share:1, printer:1, port:1};
 function loadLedger(){
   var box = $('#ledgerList');
@@ -2625,6 +2685,7 @@ $('#cIppQueue').addEventListener('keydown', function(e){ if(e.key === 'Enter') $
 /* 按钮绑定 */
 $('#btnOverview').addEventListener('click', function(){ runOverview(this); });
 $('#btnClearQueue').addEventListener('click', function(){ clearQueue(this); });
+$('#btnClearSpool').addEventListener('click', function(){ clearSpoolPro(this); });
 $('#btnCreatePort').addEventListener('click', function(){ createPort(this); });
 $('#btnCompat').addEventListener('click', function(){ applyCompat(this); });
 $('#btnLpd').addEventListener('click', function(){
@@ -2708,11 +2769,11 @@ $('#btnExit').addEventListener('click', exitApp);
 window.addEventListener('error', function(e){ logClient('界面脚本错误：' + (e.message || '') + ' @' + (e.lineno || ''), 'err'); });
 
 
-/* ================================================================== 傻瓜向导 */
+/* ================================================================== 简易向导 */
 var WZ = {
   page: 'home',
   host: { printers: [], selected: 0, touchedShare: false, loaded: false, running: false },
-  client: { host: '', ports: {}, shares: [], mode: 'host', drivers: null, busy: false, lastShare: '', cupsOk: false, ippItems: [], lastQueue: '', lastModel: '' },
+  client: { host: '', ports: {}, shares: [], mode: 'host', drivers: null, busy: false, lastShare: '', cupsOk: false, ippItems: [], lastQueue: '', lastModel: '', existing: [], connectedShares: {} },
   fix: { running: false },
   local: { running: false },
   home: null, detectedAt: 0, detecting: false
@@ -2779,7 +2840,7 @@ function wzRenderHome(d){
     var cls = issue.code === 'ok' ? 'ok' : (issue.severity === 'err' ? 'bad' : 'warn');
     var txt;
     if(issue.code === 'ok'){
-      txt = '<b>✓ 自动检查结果：</b>' + esc(issue.title || '打印机正常') + (issue.homeHint ? '。' + esc(issue.homeHint) : '');
+      txt = '<b>✓ 自动检查结果：</b>' + esc(issue.title || '打印机正常') + (issue.detail ? '。' + esc(issue.detail) : (issue.homeHint ? '。' + esc(issue.homeHint) : ''));
     } else {
       txt = '<b>自动检查结果：</b>' + esc(issue.title || '打印机有问题') + (issue.detail ? '。' + esc(issue.detail) : '');
     }
@@ -2825,7 +2886,8 @@ function wzLocalRun(){
   if(WZ.local.running) return;
   WZ.local.running = true;
   wzLocalSetBusy(true);
-  var res = $('#wzLocalResult'), steps = $('#wzLocalSteps'), state = $('#wzLocalState'), acts = $('#wzLocalActions');
+  var res = $('#wzLocalResult'), steps = $('#wzLocalSteps'), state = $('#wzLocalState'), acts = $('#wzLocalActions'), head = $('#wzLocalHead');
+  if(head) head.textContent = '把插好线的打印机找回来';
   res.innerHTML = '';
   steps.hidden = true;
   steps.innerHTML = '';
@@ -2867,16 +2929,25 @@ function wzLocalRender(r){
   }
 
   var printers = (d.printers || []).filter(function(pr){ return !isVirtualPrinter(pr); });
+  var head = $('#wzLocalHead');
+  if(head && outcome === 'ok') head.textContent = d.fixed ? '已经修好了' : '这台电脑的打印机正常';
   if(outcome === 'ok'){
     if(acts) acts.hidden = true;
+    var selected = d.selected || d.printerName || (printers[0] && printers[0].name) || '';
+    var others = printers.filter(function(pr){ return pr.name !== selected; });
+    var fixed = !!d.fixed;
     var ok = '<div class="wz-done"><h3>✓ ' + esc(r.message || '修好了') + '</h3>' +
-      '<p>现在在文档里按 <b>Ctrl + P</b>，选这台打印机就能打印。</p>';
-    if(printers.length){
-      ok += '<div class="wz-actions">' + printers.map(function(pr){
-        return '<button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(pr.name) + '">打印一张测试页 →</button>';
-      }).join('') + '</div><div class="wz-tiny" id="wzDoneMsg" style="margin-top:8px"></div>';
+      '<p>' + (fixed ? '现在在文档里按 <b>Ctrl + P</b>，选「<b>' + esc(selected || '这台打印机') + '</b>」就能打印。'
+                      : '不需要修，它现在就能打印。在文档里按 <b>Ctrl + P</b>，选「<b>' + esc(selected || '这台打印机') + '</b>」就行。') + '</p>';
+    if(selected){
+      ok += '<div class="wz-actions"><button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(selected) + '">打印一张测试页（' + esc(selected) + '）→</button></div>';
     }
-    ok += '</div>';
+    if(others.length){
+      ok += '<details class="wz-manual"><summary>换一台打印机打测试页</summary><div class="wz-list" style="margin-top:8px">' + others.map(function(pr){
+        return '<button type="button" class="wz-pick" data-wz-act="test-page" data-name="' + esc(pr.name) + '"><span>' + esc(pr.name) + '</span><span class="pm">' + (pr.default ? '<small>默认</small>' : '') + '<span class="arr">打印测试页 →</span></span></button>';
+      }).join('') + '</div></details>';
+    }
+    ok += '<div class="wz-tiny" id="wzDoneMsg" style="margin-top:10px"></div></div>';
     res.innerHTML = ok;
     return;
   }
@@ -2965,6 +3036,7 @@ function wzHostLoad(force){
   });
   api('printers').then(function(r){
     var items = wzRealPrinters((r.ok && r.data && r.data.items) || []);
+    items.sort(function(a, b){ return (b.default ? 1 : 0) - (a.default ? 1 : 0); });
     H.printers = items;
     H.selected = 0;
     H.touchedShare = false;
@@ -2988,7 +3060,7 @@ function wzHostRenderPrinters(){
   var H = WZ.host;
   $('#wzHostPrinters').innerHTML = H.printers.map(function(p, i){
     var active = i === H.selected;
-    var tag = p.shared ? '<small>已共享：' + esc(p.shareName || '') + '</small>' : '';
+    var tag = (p.default ? '<small>默认</small>' : '') + (p.shared ? '<small>已共享：' + esc(p.shareName || '') + '</small>' : '');
     return '<button type="button" class="wz-pick' + (active ? ' active' : '') + '" data-wz-act="pick-printer" data-idx="' + i +
       '"><span>' + esc(p.name) + '</span><span class="pm">' + tag + '<span class="arr">' + (active ? '已选中 ✓' : '选这台') + '</span></span></button>';
   }).join('');
@@ -3120,6 +3192,7 @@ function wzFixLoad(){
   });
   api('printers').then(function(r){
     var items = wzRealPrinters((r.ok && r.data && r.data.items) || []);
+    items.sort(function(a, b){ return (b.default ? 1 : 0) - (a.default ? 1 : 0); });
     var box = $('#wzFixPrinters');
     if(!items.length){
       box.innerHTML = '<p class="wz-tiny">这台电脑还没有能出纸的打印机；修好后记得先添加打印机。</p>';
@@ -3127,7 +3200,7 @@ function wzFixLoad(){
       return;
     }
     box.innerHTML = items.map(function(p){
-      return '<button type="button" class="wz-pick" data-wz-act="test-page" data-name="' + esc(p.name) + '"><span>' + esc(p.name) + '</span><span class="pm">' + (p.shared ? '<small>共享：' + esc(p.shareName || '') + '</small>' : '') + '<span class="arr">打印测试页 →</span></span></button>';
+      return '<button type="button" class="wz-pick" data-wz-act="test-page" data-name="' + esc(p.name) + '"><span>' + esc(p.name) + '</span><span class="pm">' + (p.default ? '<small>默认</small>' : '') + (p.shared ? '<small>共享：' + esc(p.shareName || '') + '</small>' : '') + '<span class="arr">打印测试页 →</span></span></button>';
     }).join('');
     $('#wzFixTestCard').hidden = false;
   });
@@ -3156,6 +3229,36 @@ function wzFixGo(){
     }
     loadStatus(false);
     wzFixLoad();
+  });
+}
+
+/* 一键清空 PRINTERS 文件夹（保留文件夹）：简易向导两个入口共用 */
+function wzSpoolRun(btn, resEl){
+  confirmBox({
+    title:'清空打印缓存文件夹（PRINTERS）',
+    html:'将停止 Print Spooler，删除 <code>C:\\Windows\\System32\\spool\\PRINTERS</code> 里的<b>全部文件</b>（文件夹保留），然后重新启动打印服务。<br><br>正在排队的文档会丢失；打印机、驱动、端口设置都不会动。',
+    okText:'清空并重启服务', danger:true
+  }).then(function(ok){
+    if(!ok) return;
+    var old = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="wz-spin"></span>正在清空打印缓存…';
+    api('clear_spool').then(function(r){
+      btn.disabled = false; btn.innerHTML = old;
+      var h;
+      if(r.ok){
+        h = '<div class="wz-note" style="margin:0;background:var(--green-soft);border-color:var(--green-line);border-left-color:var(--green);color:var(--green-ink)"><b>✓ ' + esc(r.message || '已清空') + '</b>' +
+            ((r.lines && r.lines.length) ? '<div class="wz-tiny" style="margin-top:6px;color:var(--green-ink)">' + r.lines.map(function(l){ return esc(l); }).join('<br>') + '</div>' : '') + '</div>';
+        toast('PRINTERS 文件夹已清空，打印服务已重启', 'ok');
+      } else {
+        var adv = (r.advice && r.advice[0]) || {};
+        h = '<div class="wz-note" style="margin:0;background:var(--red-soft);border-color:var(--red-line);border-left-color:var(--red);color:var(--red-ink)"><b>✕ ' + esc(r.message || '清空失败') + '：</b>' + esc(r.error || '') +
+            (adv.text && adv.title !== '需要管理员权限' ? '<div style="margin-top:6px">' + esc(adv.title ? adv.title + '：' : '') + esc(adv.text) + '</div>' : '') + '</div>';
+        toast(r.error || r.message || '清空失败', 'err');
+      }
+      if(resEl) resEl.innerHTML = h;
+      loadStatus(false);
+    });
   });
 }
 
@@ -3227,6 +3330,7 @@ function wzClientFind(){
       if(it.ports.indexOf(445) >= 0) tags.push('共享 ✓');
       if(it.ports.indexOf(9100) >= 0) tags.push('直连 ✓');
       if(it.ports.indexOf(631) >= 0 && it.ports.indexOf(445) < 0) tags.push('Linux共享 ✓');
+      if(it.existing) tags.push('本机已连 ✓');
       return '<button type="button" class="wz-pick" data-wz-act="pick-host" data-ip="' + esc(it.ip) + '"><span class="mono">' + esc(it.ip) + '</span><span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + '<span class="arr">选它 →</span></span></button>';
     }).join('') + '</div>';
   });
@@ -3254,17 +3358,19 @@ function wzClientNext(hostArg){
   }
   var C = WZ.client;
   C.host = host; C.ports = {}; C.shares = []; C.busy = false; C.directDriver = '';
-  C.cupsOk = false; C.ippItems = []; C.lastQueue = ''; C.lastModel = '';
+  C.cupsOk = false; C.ippItems = []; C.lastQueue = ''; C.lastModel = ''; C.existing = []; C.connectedShares = {};
   wzClientMainHTML('<h2 class="wz-h">正在检查对方电脑…</h2><p class="wz-sub"><span class="wz-spin"></span>正在连接 ' + esc(host) + '，看它能从哪条路连上…</p>');
   api('probe', {host: host}).then(function(r){
     if(!r.ok){
       wzClientMainHTML('<div class="wz-card" style="border-left:4px solid var(--red)"><h2 class="wz-h" style="font-size:24px">地址好像不对</h2><p class="wz-sub">' + esc(r.error || r.message || '') + '</p><div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="client-back">← 重新填地址</button></div></div>');
       return;
     }
+    var pd = r.data || {};
     var ports = {};
-    (((r.data || {}).ports) || []).forEach(function(p){ if(p.open) ports[p.port] = true; });
+    (pd.ports || []).forEach(function(p){ if(p.open) ports[p.port] = true; });
     C.ports = ports;
-    C.cupsOk = !!((r.data || {}).cupsOk);
+    C.cupsOk = !!pd.cupsOk;
+    C.existing = pd.existing || [];
     wzClientDecide();
   });
 }
@@ -3272,10 +3378,38 @@ function wzClientNext(hostArg){
 function wzClientDecide(){
   var C = WZ.client;
   if(C.ports[445]){ wzClientShareStep(); return; }
+  // 探测到的“主机”其实就是本机已经在用的那台打印机：直接告诉用户已经连好了，绝不再添加第二台
+  if(C.existing.length && C.ports[9100] && !(C.ports[631] && C.cupsOk)){ wzClientExistingStep(C.existing[0]); return; }
   if(C.ports[631] && (C.cupsOk || !C.ports[9100])){ wzClientIppStep(); return; }
-  if(C.ports[9100]){ wzClientDirectStep('对方电脑开着直接打印口（9100），可以绕过共享直接连。'); return; }
+  if(C.ports[9100]){
+    if(C.existing.length){ wzClientExistingStep(C.existing[0]); return; }
+    wzClientDirectStep('对方电脑开着直接打印口（9100），可以绕过共享直接连。');
+    return;
+  }
   if(C.ports[631]){ wzClientIppStep(); return; }
   wzClientNotFound();
+}
+
+/* 本机已有同一台打印机：只展示“已经连好了”，不建端口、不加打印机、不动原有设置 */
+function wzClientExistingStep(ex, hostArg, omitHost){
+  var C = WZ.client;
+  C.mode = 'existing';
+  ex = ex || {};
+  var nm = ex.name || '';
+  var host = omitHost ? '' : (hostArg || ex.host || C.host || '');
+  var port = ex.port || '';
+  var h = '<div class="wz-card" style="border-left:4px solid var(--green)">';
+  h += '<h2 class="wz-h" style="font-size:26px;margin-bottom:6px">✓ 这台打印机已经连好了</h2>';
+  h += '<p class="wz-sub" style="margin-bottom:10px">' + (omitHost ? '对方共享的这台打印机，' : (host ? '地址 <b class="mono">' + esc(host) + '</b> 上的打印机，' : '')) +
+       '本机已经在用「<b>' + esc(nm || '已有打印机') + '</b>」' + (port ? '（端口 <span class="mono">' + esc(port) + '</span>）' : '') + '，就是同一台。</p>';
+  h += '<div class="wz-note" style="margin-top:0"><b>不用再添加一次。</b>原来的打印机设置一点没动，直接用它打印就行；再添加一份反而可能把正常的队列弄乱。</div>';
+  h += '<ol style="margin-top:12px"><li>打开要打印的文档，按 <b>Ctrl + P</b>；</li><li>打印机选 <b>' + esc(nm || '这台打印机') + '</b>；</li><li>点「打印」。</li></ol>';
+  h += '<div class="wz-actions">' + (nm ? '<button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(nm) + '">打印一张测试页 →</button>' : '') +
+       '<button type="button" class="wz-btn ghost" data-wz-act="client-again">连别的打印机</button>' +
+       '<button type="button" class="wz-btn ghost" data-wz-go="home">回到首页</button></div>';
+  h += '<div class="wz-tiny" id="wzDoneMsg" style="margin-top:10px"></div>';
+  h += '</div>';
+  wzClientMainHTML(h);
 }
 
 function wzClientShareStep(){
@@ -3289,10 +3423,15 @@ function wzClientShareStep(){
   api('remote_shares', {host: C.host}).then(function(r){
     var items = ((r.data || {}).items) || [];
     C.shares = items;
+    C.connectedShares = ((r.data || {}).connected) || {};
     var h = '';
     if(items.length){
       h += '<p class="wz-small" style="margin-top:0;margin-bottom:8px"><b>点一下要连接的那台打印机：</b></p>';
       h += '<div class="wz-list">' + items.map(function(s){
+        var exName = C.connectedShares[s];
+        if(exName){
+          return '<button type="button" class="wz-pick" data-wz-act="show-existing" data-name="' + esc(exName) + '" data-port="\\\\' + esc(C.host) + '\\' + esc(s) + '"><span>' + esc(s) + '</span><span class="pm"><small>本机已连</small><span class="arr">已连好：' + esc(exName) + ' →</span></span></button>';
+        }
         return '<button type="button" class="wz-pick" data-wz-act="connect-share" data-share="' + esc(s) + '"><span>' + esc(s) + '</span><span class="pm"><span class="arr">连接它 →</span></span></button>';
       }).join('') + '</div>';
       h += '<p class="wz-tiny">如果这里没有你要的那台打印机，说明对方还没把打印机共享出来：让对方打开本程序点第 2 个大按钮。</p>';
@@ -3338,12 +3477,19 @@ function wzClientDone(r){
   C.mode = 'done';
   var d = r.data || {};
   var pname = d.name || (d.printer && d.printer.name) || '';
+  var existing = !!(d.existing || d.already || (d.printer && d.printer.already));
   var h = '<div class="wz-card" style="border-left:4px solid var(--green)">';
-  h += '<h2 class="wz-h" style="font-size:26px;margin-bottom:6px">✓ 连上了，可以打印了！</h2>';
-  h += '<p class="wz-sub" style="margin-bottom:10px">' + esc(r.message || '打印机已添加') + (pname ? '（打印机名字：<b>' + esc(pname) + '</b>）' : '') + '</p>';
-  h += '<ol><li>打开要打印的文档，按 <b>Ctrl + P</b>；</li><li>打印机选 <b>' + esc(pname || '刚才添加的这台') + '</b>；</li><li>点「打印」。</li></ol>';
-  h += '<div class="wz-actions">' + (pname ? '<button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(pname) + '">打印一张测试页</button>' : '') +
-       '<button type="button" class="wz-btn ghost" data-wz-act="client-again">再连一台</button>' +
+  if(existing){
+    h += '<h2 class="wz-h" style="font-size:26px;margin-bottom:6px">✓ 这台打印机早就在本机连好了</h2>';
+    h += '<p class="wz-sub" style="margin-bottom:10px">' + esc(r.message || '本机已经连好这台打印机') + '</p>';
+    h += '<div class="wz-note" style="margin-top:0"><b>没有重复添加。</b>原来的打印机设置一点没动，直接用它打印就行。</div>';
+  } else {
+    h += '<h2 class="wz-h" style="font-size:26px;margin-bottom:6px">✓ 连上了，可以打印了！</h2>';
+    h += '<p class="wz-sub" style="margin-bottom:10px">' + esc(r.message || '打印机已添加') + (pname ? '（打印机名字：<b>' + esc(pname) + '</b>）' : '') + '</p>';
+  }
+  h += '<ol><li>打开要打印的文档，按 <b>Ctrl + P</b>；</li><li>打印机选 <b>' + esc(pname || '这台打印机') + '</b>；</li><li>点「打印」。</li></ol>';
+  h += '<div class="wz-actions">' + (pname ? '<button type="button" class="wz-btn" data-wz-act="test-page" data-name="' + esc(pname) + '">打印一张测试页 →</button>' : '') +
+       '<button type="button" class="wz-btn ghost" data-wz-act="client-again">' + (existing ? '连别的打印机' : '再连一台') + '</button>' +
        '<button type="button" class="wz-btn ghost" data-wz-go="home">回到首页</button></div>';
   h += '<div class="wz-tiny" id="wzDoneMsg" style="margin-top:10px"></div>';
   h += '</div>';
@@ -3404,6 +3550,8 @@ function wzConnectCred(share, btn){
 
 function wzClientDirectStep(reason){
   var C = WZ.client;
+  // 兜底：探测已经发现本机就连着这台打印机，不进入“连接并添加”页
+  if(C.existing && C.existing.length){ wzClientExistingStep(C.existing[0]); return; }
   C.mode = 'direct';
   C.busy = false;
   var h = '<h2 class="wz-h">直接连接 <em>' + esc(C.host) + '</em></h2>';
@@ -3515,20 +3663,26 @@ function ippManualWizardHTML(){
 function wzIppListHTML(items){
   var h = '<p class="wz-small" style="margin:0 0 8px"><b>对方共享了这些打印机，点一下要连接的那台：</b></p><div class="wz-list">';
   h += items.map(function(it){
+    var sub = [];
+    if(it.model) sub.push(it.model);
+    if(it.driver && it.driver !== it.model && (!it.model || it.driver.indexOf(it.model) !== 0)) sub.push(it.driver);
+    if(it.existingName){
+      if(it.connection) sub.push(it.connection);
+      return '<button type="button" class="wz-pick" data-wz-act="show-existing" data-name="' + esc(it.existingName) + '" data-port="' + esc(it.existingPort || '') + '">' +
+        '<span><b>' + esc(it.name) + '</b><span class="sub">' + esc(sub.join(' · ') || 'Linux 共享队列') + '</span></span>' +
+        '<span class="pm"><small>本机已连</small><small>' + esc(it.existingName) + '</small><span class="arr">已连好，不用再加 →</span></span></button>';
+    }
     var tags = [];
     if(it.serverDefault) tags.push('默认');
     if(it.state) tags.push(it.state);
     if(it.shared === false) tags.push('未共享');
     if(it.accepting === false) tags.push('未接受任务');
-    var sub = [];
-    if(it.model) sub.push(it.model);
-    if(it.driver && it.driver !== it.model && (!it.model || it.driver.indexOf(it.model) !== 0)) sub.push(it.driver);
     if(ippBlocked(it)) sub.push('对方 Linux 上需先恢复「已共享 / 接受任务」');
     return '<button type="button" class="wz-pick" data-wz-act="connect-ipp" data-queue="' + esc(it.name) + '" data-model="' + esc(it.model || '') + '"' + (ippBlocked(it) ? ' disabled' : '') + '>' +
       '<span><b>' + esc(it.name) + '</b><span class="sub">' + esc(sub.join(' · ') || 'Linux 共享队列') + '</span></span>' +
       '<span class="pm">' + tags.map(function(t){ return '<small>' + esc(t) + '</small>'; }).join('') + (ippBlocked(it) ? '' : '<span class="arr">连接它 →</span>') + '</span></button>';
   }).join('') + '</div>';
-  h += '<p class="wz-tiny">连上后 Windows 里显示为「UOS共享-队列名」，用系统自带的 IPP 通用驱动，不用装佳能 / 惠普驱动。</p>';
+  h += '<p class="wz-tiny">连上后 Windows 里显示为「UOS共享-队列名」，用系统自带的 IPP 通用驱动，不用装佳能 / 惠普驱动。标着「本机已连」的队列，本机已经在用同一台打印机，不会重复添加。</p>';
   return h;
 }
 function wzClientIppStep(){
@@ -3555,6 +3709,10 @@ function wzClientIppStep(){
     }
     if(items.length === 1 && !ippBlocked(items[0])){
       C.lastQueue = items[0].name; C.lastModel = items[0].model || '';
+      if(items[0].existingName){
+        wzClientExistingStep({name: items[0].existingName, port: items[0].existingPort || ''});
+        return;
+      }
       box.innerHTML = '<p class="wz-small" style="margin:0"><span class="wz-spin"></span>只找到一台「' + esc(items[0].name) + '」，正在自动连接，约 10 秒…</p>';
       wzConnectIpp(items[0].name, items[0].model || '', null);
       return;
@@ -3621,22 +3779,48 @@ function wzClientNotFound(){
 
 function wzClientBack(){
   var C = WZ.client;
-  C.busy = false; C.shares = []; C.ports = {}; C.lastShare = '';
+  C.busy = false; C.shares = []; C.ports = {}; C.lastShare = ''; C.existing = []; C.connectedShares = {};
   wzClientHostStep();
 }
 
 /* ---------------- 测试页 ---------------- */
+/* 只在当前可见的向导页里找 #wzDoneMsg，避免命中隐藏页里的同名元素 */
+function wzDoneBox(){ return document.querySelector('.wz-page.active #wzDoneMsg'); }
+function wzTestConfirmHTML(name){
+  return '<div class="wz-test-confirm">测试页已发给「' + esc(name) + '」。看一眼打印机，纸出来了吗？' +
+    '<div class="wz-actions">' +
+      '<button type="button" class="wz-btn" data-wz-act="test-ok" data-name="' + esc(name) + '">纸出来了，能打印 ✓</button>' +
+      '<button type="button" class="wz-btn ghost" data-wz-act="test-fail" data-name="' + esc(name) + '">没出纸 / 打不出来</button>' +
+    '</div></div>';
+}
 function wzTestPage(name, btn){
   if(!name) return;
   var old = btn ? btn.innerHTML : '';
   if(btn){ btn.disabled = true; btn.innerHTML = '<span class="wz-spin"></span>正在发送测试页…'; }
   api('test_page', {name: name}).then(function(r){
     if(btn){ btn.disabled = false; btn.innerHTML = old; }
-    var msg = r.ok ? ('测试页已发给「' + name + '」，看看打印机出不出纸') : ('测试页没发出去：' + (r.error || r.message || ''));
-    toast(msg, r.ok ? 'ok' : 'err');
-    var box = $('#wzDoneMsg');
-    if(box) box.innerHTML = r.ok ? esc(msg) : '<span style="color:#8A2A19">' + esc(msg) + '</span>';
+    var box = wzDoneBox();
+    if(r.ok){
+      toast('测试页已发给「' + name + '」', 'ok');
+      if(box) box.innerHTML = wzTestConfirmHTML(name);
+    } else {
+      var msg = '测试页没发出去：' + (r.error || r.message || '');
+      toast(msg, 'err');
+      if(box) box.innerHTML = '<span style="color:#8A2A19">' + esc(msg) + '</span>';
+    }
   });
+}
+/* 测试页发出 ≠ 真能打印：让用户看一眼出纸没有，确认了才说“已验证” */
+function wzTestResult(ok, name){
+  var box = wzDoneBox();
+  if(!box) return;
+  if(ok){
+    box.innerHTML = '<div class="wz-verified"><b>✓ 已验证：</b>「' + esc(name) + '」能正常出纸，可以放心用了。</div>';
+    toast('好，已验证可以打印', 'ok');
+  } else {
+    box.innerHTML = '<div class="wz-testfail"><b>纸没出来？</b>按顺序试：<ol><li>看打印机电源开没开、有没有纸、有没有卡纸。</li><li>到「打印机卡住了」清空队列并重启打印服务，再打一张测试页。</li><li>还不行就复制诊断卡发给懂电脑的人。</li></ol>' +
+      '<div class="wz-actions"><button type="button" class="wz-btn ghost" data-wz-act="open-fix">打开清空队列 →</button><button type="button" class="wz-btn ghost" data-wz-act="diag-copy">复制诊断卡</button></div></div>';
+  }
 }
 
 /* ---------------- 事件绑定 ---------------- */
@@ -3687,7 +3871,11 @@ document.getElementById('wiz').addEventListener('click', function(e){
   else if(a === 'client-retry-ipp'){ wzClientIppStep(); }
   else if(a === 'client-back'){ wzClientBack(); }
   else if(a === 'client-again'){ wzClientBack(); }
+  else if(a === 'show-existing'){ wzClientExistingStep({name: actEl.getAttribute('data-name') || '', port: actEl.getAttribute('data-port') || ''}, '', true); }
   else if(a === 'test-page'){ wzTestPage(actEl.getAttribute('data-name'), actEl); }
+  else if(a === 'test-ok'){ wzTestResult(true, actEl.getAttribute('data-name') || ''); }
+  else if(a === 'test-fail'){ wzTestResult(false, actEl.getAttribute('data-name') || ''); }
+  else if(a === 'open-fix'){ wzGo('fix'); }
   else if(a === 'pro-client'){ wzOpenPro('client'); }
   else if(a === 'pro-host'){ wzOpenPro('host'); }
   else if(a === 'pro-drivers'){ wzOpenPro('drivers'); }
@@ -3704,6 +3892,10 @@ function wzInit(){
   $('#wzLocalGo').addEventListener('click', wzLocalRun);
   var hfix = $('#wzHomeFixBtn');
   if(hfix) hfix.addEventListener('click', function(){ wzGo('fix'); });
+  var hspool = $('#wzHomeSpoolBtn');
+  if(hspool) hspool.addEventListener('click', function(){ wzSpoolRun(hspool, $('#wzHomeSpoolRes')); });
+  var wspool = $('#wzSpoolGo');
+  if(wspool) wspool.addEventListener('click', function(){ wzSpoolRun(wspool, $('#wzSpoolRes')); });
   var llink = $('#wzLedgerLink');
   if(llink) llink.addEventListener('click', function(){ wzOpenPro('ledger'); });
   var elink = $('#wzErrLink');

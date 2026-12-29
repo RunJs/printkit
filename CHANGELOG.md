@@ -6,6 +6,82 @@
 
 ---
 
+## v1.3.0-beta.6 — 2026-12-29
+
+**主题：按用户现场遇到的 7 个问题收口——检测不再超时并认对默认打印机、已有的物理打印机不再重复添加、一键清空 PRINTERS（文件夹保留）、测试页只留一个按钮并确认出纸、简易模式更名、移除微信发送版只留 exe；同时按两份外部任务书做取舍（采纳 / 暂缓见 `docs/迭代任务书_v1.3.0-beta.6.md`）。**
+
+### 起因（2026-12-29 现场反馈）
+
+1. 简易模式结果页出现**两个一模一样的「打印一张测试页」按钮**——`wzLocalRender` 遍历本机全部真实打印机各渲染一个同名按钮。
+2. 要求删除「微信发送版」生成模式（不只是删 zip）。
+3. 要求删除旧测试版本，全机只保留最新版。
+4. 「傻瓜模式」改名为「简易模式」。
+5. 资源管理器（第三方 rustyfiles）打开 `C:\Windows\System32\spool\PRINTERS` 报「拒绝访问」，需要**一键清空该文件夹全部文件（文件夹保留）**。
+6. 在控制面板把默认打印机改成 `Pantum P3300DN Series PCL6 0000` 后，首页报「自动检查没成功：命令执行超时（50 秒）」；进入简易模式第 1 步又显示成 `UOS共享-Canon LBP3000`、还说“修好了”。
+7. 向导输入本机已经在用的打印机 IP 时仍进入「直接连接 → 连接并添加打印机」，会**把同一台物理打印机添加第二份**。
+
+### 根因
+
+- `DETECT_PS` / `OVERVIEW_PS` / `SHARES_PS` / `SET_DEFAULT_PS` 用了 `Get-CimInstance Win32_Printer`，本机实测 **40–66 秒**（加 `-Filter` 仍慢），超过 50 秒超时；同时 `_classify_detect` 只取 `Get-Printer` 列表第一台，不看默认打印机；无修复步骤也显示“修好了”。
+- 只有 `IPP_ADD_PRINTER_PS` 比对了 `PortName == URL`；9100 直连、SMB 共享、以及 CUPS 队列 `Connection` 指向本机已在用打印机的情况都没比对。
+- 旧清队列脚本删除失败被 `catch {}` 吞掉，仍返回成功。
+
+### 本轮改动
+
+1. **检测 / 默认打印机（去掉 WMI）**
+   - 新增只读快照 `PRINTERS_PS`（`Get-Printer` + `Get-PrinterPort` + 注册表 `HKCU\Software\Microsoft\Windows NT\CurrentVersion\Windows\Device`），返回名称、驱动、端口、端口主机地址、默认标记、状态；`STATUS_PS` / `OVERVIEW_PS` / `DETECT_PS` / `SHARES_PS` 同步去掉 `Win32_Printer`；`SET_DEFAULT_PS` 改用 `WScript.Network.SetDefaultPrinter` 后读注册表校验；`SPOOLER_AUTO_PS` 去掉多余的 `Win32_Service` 查询。
+   - `_classify_detect` 将默认打印机排在可用打印机首位；`ok` 文案为「这台电脑的打印机正常：<默认打印机>（默认）」「「X」（默认打印机）状态正常」；`api_local_fix` 无修复步骤时不再说“修好了”，返回 `fixed / defaultName / isDefault`，`printers` 带 `default/driver/port`。
+   - 实测：`detect` 1.54 秒、`overview` 6.22 秒（此前分别 >50 秒超时与约 66 秒）。
+2. **已有打印机不重复添加**
+   - 新增 `_local_printers_snapshot` / `_port_ip_of` / `_conn_ip_of` / `_find_existing_by_ip|conn|port|share` / `_existing_printer_payload`。
+   - `api_probe` 返回 `data.existing`（本机有端口指向该 IP），结论只给「这台打印机本机已经连好了」；`api_ipp_discover` 给每个队列标 `existingName/existingPort`；`api_discover` 给主机标 `existing`；`api_remote_shares` 返回 `connected` 映射。
+   - `api_add_ip_printer` / `api_ipp_add` 写操作前再拦一道：命中已有打印机直接返回 `ok=true, existing=true, already=true` + 已有打印机名，**不建端口、不加打印机、不写台账**；`ipp_add` 通过 CUPS 队列详情里的 `Connection`（如 `socket://<打印机IP>`）识别“同一台”，不再只看端口名。
+   - 向导：`wzClientExistingStep`「✓ 这台打印机已经连好了」页（显示已有打印机名与端口、只给测试页按钮）；`wzClientDecide` / `wzClientDirectStep` 命中即进此页；IPP 列表与 SMB 共享列表把已连队列标「本机已连」并走同一页面；向导“找一找”结果给已连主机加「本机已连 ✓」。
+   - 专业模式：方式 C 队列列表里已连队列标「本机已连」并改为「打印测试页」按钮，不再可点“连接它”；方式 B / 方式 C 的确认弹窗与结果提示同步说明不会重复添加。
+3. **一键清空 PRINTERS 全部文件（保留文件夹）**
+   - `CLEAR_QUEUE_PS`（旧，吞错）替换为 `CLEAR_SPOOL_PS`：校验管理员（`NEED_ADMIN`）→ 停 Spooler 并轮询到 `Stopped`（失败再 `sc stop` 重试）→ 删除 `PRINTERS` 下全部文件（含隐藏/系统/只读，保留子文件夹；残留文件用 `takeown` + `icacls` 补管理员权限后重试一次）→ 启动 Spooler 并轮询到 `Running` → 重新统计文件数。只有“剩余 0 个文件且服务 Running”才 `ok=true`；否则返回 `LEFT_FILES`（列残留文件名）/ `STOP_FAILED` / `SERVICE_FAILED`。
+   - 新增 `api_clear_spool`；`api_clear_queue` 复用同一脚本并如实报失败；成功且有删除时写修改记录（类型 `queue`，不可还原）。
+   - 入口：简易向导首页折叠区「一键清空 PRINTERS 文件夹（保留文件夹）」、简易向导修复页第二个按钮、专业模式主机端修复 01 卡「清空 PRINTERS 全部文件（保留文件夹）」；错误速查新增「打开 PRINTERS 提示拒绝访问」第 23 条，指到主机端修复。
+4. **测试页按钮与出纸确认**
+   - 简易模式结果页只渲染**一个**主按钮并写明打印机名：`打印一张测试页（Pantum …）→`；其它打印机收进「换一台打印机打测试页」折叠项（每项带名字）。
+   - 测试页发出后在当前结果区追问「纸出来了吗？」：点「纸出来了，能打印」显示「✓ 已验证：…能正常出纸」；点「没出纸 / 打不出来」给三步排查 + 「打开清空队列」「复制诊断卡」。修复了 `#wzDoneMsg` 在隐藏页同名导致可能写错元素的问题（改为只在 `.wz-page.active` 内查找）。
+   - 向导主机端「同时兼容老版本 Windows」**默认不勾**（原为默认勾选）；`api_host_prepare` 的 `compat` 只在显式 `true` 时执行。
+5. **「简易模式」更名**：界面按钮「← 返回简易向导」、CSS/JS 注释、README、PRD、开发手册、应急包说明全部由“傻瓜模式 / 傻瓜向导”改为“简易模式 / 简易向导”；历史 CHANGELOG 保留当时名称。
+6. **移除微信发送版 + 只留最新版**：`build.py` 不再产出 zip，构建成功后自动写只含 exe 的 `dist/SHA256SUMS.txt`；删除 `dist` 里 beta.4 / beta.5 的 exe 与 zip、`dist/PRINT-KIT` 测试导出目录；README / 产品需求 / 开发手册清理全部“微信发送版 / WeChat.zip”说明，「用微信发给别人」改为「怎么发给别人」。
+7. **文档**：新增 `docs/迭代任务书_v1.3.0-beta.6.md`；README、PRD §21、开发手册（D24–D27、踩坑 20–22、验收 10–12、路线图暂缓项）、错误速查（23 条）同步；版本号三处升至 `1.3.0-beta.6`。
+
+### 验证情况
+
+- 后端（本机 Windows 10，默认打印机已设为 Pantum）：
+  - `api_status` 1.71s、`api_detect` 1.54s、`api_overview` 6.22s；`detect` 返回 `issue.code=ok`、`printerName=Pantum P3300DN Series PCL6 0000`、`defaults=[Pantum…]`。
+  - `_classify_detect` 合成用例：默认在线 → 选默认并标“（默认）”；默认离线 → 选另一台可用打印机；无默认 → 取第一台。
+  - `api_probe` 对已连打印机 IP：`existing=[Pantum…（端口 <打印机IP>，默认）]`，结论只有“已经连好了”；`api_discover` 扫到该 IP 时标 `existing`。
+  - `api_add_ip_printer` 对已连 IP 返回 `existing=true` / “没有做任何改动”，`Get-Printer` 数量（8 台 / 2 台真实）与端口数不变。
+  - 真实 UOS 当时不在线，`api_ipp_discover` / `api_ipp_add` 用**合成 CUPS 数据**验证：`P3300DN-unknown`（`socket://<已连打印机IP>`）标 `existingName=Pantum…`，点击连接走“已连好”分支；`Canon-LBP3000`（`ccp://localhost:59687`）按端口 URL 命中已有的 `UOS共享-Canon LBP3000`，同样不重复添加。
+  - `api_clear_spool` 在当前非管理员会话返回 `NEED_ADMIN`（0.83s，不再是假成功）；删除逻辑用临时目录模拟（3 个文件含隐藏+只读+desktop.ini，1 个子文件夹）：`before=3, removed=3, left=[], dirs=['keepme']`、子文件夹内文件保留。
+  - 自检：`python tools/selfcheck.py` 10 项全过（内联 JS、24 段 PowerShell 解析、CSS 与主题一致、版本一致）。
+- 界面（无头 Edge + CDP；开发会话非管理员，走查用临时垫片放开 `local_fix` 的管理员判断——本机健康时该路径只读——并用合成数据模拟 UOS 在线；未改任何系统设置）：
+  - 首页自动检查 3 秒内显示「✓ 打印机正常。「Pantum P3300DN Series PCL6 0000」（默认打印机）状态正常」，主按钮为「这台电脑的打印机正常：Pantum P3300DN Series PCL6 0000（默认）」。
+  - 点主按钮 → 结果页标题「这台电脑的打印机正常」、**只有一个主测试按钮**「打印一张测试页（Pantum P3300DN Series PCL6 0000）→」，「换一台打印机打测试页」折叠项内是 `UOS共享-Canon LBP3000`；mock 发送测试页 → 出现「纸出来了，能打印 ✓ / 没出纸」，点前者出现「✓ 已验证」。
+  - 向导输入已连打印机 IP →「✓ 这台打印机已经连好了」，页面无「连接并添加打印机」按钮，测试页按钮指向 Pantum。
+  - 向导输入 UOS IP（合成数据）→ 列表 `Canon-LBP3000` 可连接、`P3300DN-unknown` 标「本机已连」；点它进已连好页，无添加按钮。
+  - 首页折叠区 PRINTERS 按钮 → 确认弹窗写明影响 → 非管理员返回红色提示与下一步；专业模式主机端 01 卡出现「清空 PRINTERS 全部文件（保留文件夹）」，方式 C 列表已连队列只给「打印测试页」；错误速查共 23 条。
+  - 截图核对：首页折叠区、本机正常结果页、已连好页、向导 Linux 列表、专业主机端、方式 C 列表。
+
+### 仍未实测 / 遗留
+
+- **管理员身份下真实删除 `PRINTERS` 文件**：开发会话是普通用户，只验证了非管理员拒绝路径与临时目录的删除逻辑；需用带 `requireAdministrator` 清单的 beta.6 exe 在用户机器上实跑一次。
+- 真实 UOS 在走查时离线，IPP「本机已连」标注走的是合成 CUPS 数据（历史真实样本的解析字段一致）；UOS 恢复后建议再点一次确认。
+- 打包版 exe 双击全流程、真实 Win11 / USB 打印机同前。
+- 任务书暂缓项：总览与主机端 03 双控制面合并、CSS 覆盖层瘦身、按需提权、统一诊断模型。
+
+### 升级注意
+
+- 这是内测版（Pre-release）；发布物只有 `打印急救箱-v1.3.0-beta.6.exe`（GitHub 附件名 `PrintKit-v1.3.0-beta.6.exe`）与 `SHA256SUMS.txt`，不再有微信发送版 zip。
+- 本机若曾把同一个 IP 的打印机添加了两份，程序不会自动删；请自行在 Windows 设置里删掉多余的那台。
+
+---
+
 ## v1.3.0-beta.5 — 2026-12-29
 
 **主题：新增「Windows 连 Linux（统信 UOS / 麒麟等）共享打印机」全链路——CUPS / IPP（631）自动发现队列、一键连接、自动驱动（Microsoft IPP Class Driver）、测试页；此前工具只覆盖 Windows→Windows 与 Linux→Windows，用户实测「Linux 共享 + 只有 631 开着」时向导直接误报没找到，专业模式也无处可走。**

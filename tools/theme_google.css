@@ -459,7 +459,7 @@ details.fold>summary:hover{color:var(--ink)}
   .advice-list>.advice{grid-template-columns:minmax(0,1fr) auto}
 }
 
-/* ---------- 傻瓜向导 ---------- */
+/* ---------- 简易向导 ---------- */
 body.wiz-on{overflow:auto}
 body.wiz-on .app{display:none}
 .wiz{display:none;min-height:100vh;flex-direction:column;background:var(--bg)}
@@ -589,3 +589,14 @@ body.wiz-on .wiz{display:flex}
 .wz-pick.active .arr{color:var(--green)}
 .wz-pick .sub{display:block;font-size:13px;font-weight:500;color:var(--muted);margin-top:2px}
 @media (max-width:760px){ .wz-duo{grid-template-columns:1fr} }
+/* ---------- v1.3.0-beta.6：测试页确认 / 已连好 / 缓存清理 ---------- */
+.wz-test-confirm{margin-top:2px;font-size:14.5px;color:var(--ink-2);line-height:1.8}
+.wz-test-confirm .wz-actions{margin-top:8px}
+.wz-verified{color:var(--green-ink);font-size:15px;line-height:1.8}
+.wz-testfail{font-size:14.5px;color:var(--ink-2);line-height:1.8}
+.wz-testfail ol{margin:6px 0 4px 20px;font-size:14px;line-height:1.85}
+.wz-spool-box{margin-top:16px;border-top:1px dashed var(--line-2);padding-top:14px}
+.wz-pick.static{cursor:default}
+.wz-pick.static:hover{border-color:var(--line);background:var(--surface);box-shadow:none}
+.wz-done .wz-manual{margin-top:12px}
+.wz-done .wz-manual summary{color:var(--primary-ink)}
