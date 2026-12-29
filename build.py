@@ -15,10 +15,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 
 APP_NAME = "打印急救箱"
-VERSION = "1.3.0-beta.6"
+VERSION = "1.3.0-beta.7"
 
 
 def build(test=False):
+    # 先把界面模板与图标压进 embedded_ui.py：exe 运行时即使临时解包目录被清理，界面也能兜底打开
+    embed_code = subprocess.call([sys.executable, os.path.join(HERE, "tools", "embed_ui.py")], cwd=HERE)
+    if embed_code != 0:
+        sys.exit(embed_code)
     name = "PrintKit-test" if test else "%s-v%s" % (APP_NAME, VERSION)
     dist = os.path.join(HERE, "dist_test" if test else "dist")
     work = os.path.join(HERE, "build_test" if test else "build")

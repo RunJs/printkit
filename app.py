@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.6
+打印急救箱 PrintKit v1.3.0-beta.7
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -41,7 +41,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.6"
+VERSION = "1.3.0-beta.7"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -62,6 +62,53 @@ TPL_DIR = os.path.join(BUNDLE_DIR, "templates")
 LOG_ROOT = os.path.join(tempfile.gettempdir(), "PrintKit")
 LOG_DIR = os.path.join(LOG_ROOT, "logs")
 BACKUP_DIR = os.path.join(LOG_ROOT, "backup")
+
+# 界面模板与图标：优先读磁盘；临时解包目录被清理工具删掉时，退回 embedded_ui 内嵌副本。
+UI_CACHE = {"index": None, "favicon": None, "source": ""}
+
+
+def _ui_template():
+    """返回界面 HTML 原文（未替换占位符）。冻结版首次读入后缓存在内存里，之后目录被删也不受影响。"""
+    if getattr(sys, "frozen", False) and UI_CACHE["index"] is not None:
+        return UI_CACHE["index"]
+    path = os.path.join(TPL_DIR, "index.html")
+    disk_err = None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            html = fh.read()
+        if getattr(sys, "frozen", False):
+            UI_CACHE["index"] = html
+            UI_CACHE["source"] = "disk"
+        return html
+    except Exception as exc:
+        disk_err = exc
+    try:
+        from embedded_ui import index_html
+        html = index_html()
+        if getattr(sys, "frozen", False):
+            UI_CACHE["index"] = html
+            UI_CACHE["source"] = "embedded"
+        return html
+    except Exception as emb_exc:
+        raise RuntimeError("模板文件读不到（%s），内嵌副本也不可用（%s）" % (disk_err, emb_exc))
+
+
+def _ui_favicon():
+    if getattr(sys, "frozen", False) and UI_CACHE["favicon"] is not None:
+        return UI_CACHE["favicon"]
+    data = b""
+    try:
+        with open(os.path.join(BUNDLE_DIR, "assets", "printkit.ico"), "rb") as fh:
+            data = fh.read()
+    except Exception:
+        try:
+            from embedded_ui import favicon_bytes
+            data = favicon_bytes() or b""
+        except Exception:
+            data = b""
+    if getattr(sys, "frozen", False):
+        UI_CACHE["favicon"] = data
+    return data
 
 
 def _pick_work_dir():
@@ -3290,10 +3337,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(payload, ensure_ascii=False), extra={"X-Content-Type-Options": "nosniff"})
 
     def _render_index(self):
-        path = os.path.join(TPL_DIR, "index.html")
         try:
-            with open(path, "r", encoding="utf-8") as fh:
-                html = fh.read()
+            html = _ui_template()
         except Exception as exc:
             return None, str(exc)
         html = (html.replace("{{TOKEN}}", CTX["token"]).replace("{{VERSION}}", VERSION)
@@ -3314,13 +3359,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, "会话令牌无效。请关闭本页，重新双击 exe 打开工作台。", "text/plain; charset=utf-8")
             html, err = self._render_index()
             if html is None:
-                return self._send(500, "界面文件缺失：" + err, "text/plain; charset=utf-8")
+                msg = ("界面文件读不出来（%s）。\n\n"
+                       "请关闭本窗口，重新双击 exe 启动一次；如果还不行，重新下载最新版 exe（不要删除 %%TEMP%%\\_MEI* 临时目录）。" % err)
+                return self._send(500, msg, "text/plain; charset=utf-8")
             return self._send(200, html, "text/html; charset=utf-8")
         if route == "/favicon.ico":
-            icon = os.path.join(BUNDLE_DIR, "assets", "printkit.ico")
-            if os.path.isfile(icon):
-                with open(icon, "rb") as fh:
-                    return self._send(200, fh.read(), "image/x-icon")
+            icon = _ui_favicon()
+            if icon:
+                return self._send(200, icon, "image/x-icon")
             return self._send(204, b"", "image/x-icon")
         return self._send(404, "Not Found", "text/plain; charset=utf-8")
 
@@ -3417,13 +3463,16 @@ def _remove_session():
         pass
 
 
+MUTEX_NAME = "Local\\PrintKit_SingleInstance_v1"
+
+
 def _single_instance_lock():
     """命名互斥体。True=拿到锁；False=已有实例；None=无法判断（不阻塞启动）。"""
     if not IS_WINDOWS:
         return None
     try:
         k32 = ctypes.windll.kernel32
-        handle = k32.CreateMutexW(None, False, "Local\\PrintKit_SingleInstance_v1")
+        handle = k32.CreateMutexW(None, False, MUTEX_NAME)
         if not handle:
             return None
         if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
@@ -3436,6 +3485,136 @@ def _single_instance_lock():
         return True
     except Exception:
         return None
+
+
+def _session_request(info, name, timeout=4.0):
+    """向已有实例的本地接口发一次 POST（带会话令牌），失败返回 None。"""
+    try:
+        port = int(info.get("port") or 0)
+        token = str(info.get("token") or "")
+        if not port or not token:
+            return None
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/api/%s" % (port, name), data=b"{}",
+            headers={"Content-Type": "application/json", "X-PK-Token": token,
+                     "Host": "127.0.0.1:%d" % port},
+            method="POST")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _session_version(info):
+    """旧实例还活着就返回它的版本号字符串，否则 None。"""
+    if not info or not info.get("port") or not info.get("token"):
+        return None
+    r = _session_request(info, "status", timeout=12.0)
+    if isinstance(r, dict) and r.get("ok"):
+        return str((r.get("data") or {}).get("version") or "?")
+    return None
+
+
+def _proc_image_path(pid):
+    if not IS_WINDOWS or not pid:
+        return ""
+    try:
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_uint(1024)
+            ok = k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+            return buf.value if ok else ""
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
+def _kill_if_printkit(pid):
+    """只结束确认为打印急救箱 / PrintKit 的进程，避免误杀复用了 PID 的其它程序。"""
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return False
+    path = _proc_image_path(pid)
+    base = os.path.basename(path).lower() if path else ""
+    if not base or ("printkit" not in base and "打印急救箱" not in base):
+        return False
+    try:
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
+        if not h:
+            return False
+        try:
+            return bool(k32.TerminateProcess(h, 1))
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return False
+
+
+def _other_printkit_pids():
+    """列出本机其它打印急救箱 / PrintKit 进程（含旧版本残留），用于新旧版本接管时清理。"""
+    if not IS_WINDOWS:
+        return []
+    pids = []
+    try:
+        ps = shutil.which("powershell.exe") or shutil.which("powershell")
+        if not ps:
+            return []
+        cmd = ("Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path } | "
+               "ForEach-Object { $p = $_.Path; if($p -match 'PrintKit' -or $p -match '打印急救箱') { $_.Id } }")
+        proc = subprocess.run([ps, "-NoProfile", "-Command", cmd], capture_output=True, timeout=10,
+                              creationflags=0x08000000)
+        for line in proc.stdout.decode("utf-8", "ignore").splitlines():
+            line = line.strip()
+            if line.isdigit():
+                pids.append(int(line))
+    except Exception:
+        return []
+    return pids
+
+
+def _take_over_from_old_version(info):
+    """已有实例版本不同或没响应：请它退出（不行就结束掉），等互斥体释放后接管。拿到锁返回 True。"""
+    try:
+        log_info("发现旧实例在运行（版本 %s，当前 %s），正在接管…" % ((info or {}).get("version") or "未知", VERSION))
+    except Exception:
+        pass
+    reachable = bool(info and info.get("port") and info.get("token"))
+    if reachable:
+        r = _session_request(info, "exit", timeout=2.0)
+        if isinstance(r, dict):
+            deadline = time.time() + 6.0
+            while time.time() < deadline:
+                time.sleep(0.35)
+                if _single_instance_lock() is True:
+                    return True
+    # 旧实例没响应 / 多开了好几个旧进程：逐个确认后结束
+    pids = []
+    try:
+        pids.append(int((info or {}).get("pid") or 0))
+    except Exception:
+        pass
+    pids.extend(_other_printkit_pids())
+    for pid in pids:
+        try:
+            _kill_if_printkit(pid)
+        except Exception:
+            pass
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        time.sleep(0.35)
+        if _single_instance_lock() is True:
+            return True
+    return False
 
 
 def _find_window_titles(prefix=WINDOW_TITLE):
@@ -3689,25 +3868,25 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=0, help="指定本地端口（默认随机）")
     args = parser.parse_args(argv)
 
-    # 单实例：已有实例就唤起它的界面并退出，不新开窗口、不重复起服务
+    # 单实例：已有实例就唤起它的界面并退出；若那是旧版本或已无响应，请它退出并由本版接管
     if not args.allow_multi:
         locked = _single_instance_lock()
         if locked is False:
             info = _read_session()
-            ok = False
-            if info.get("port") and info.get("token"):
-                try:
-                    req = urllib.request.Request(
-                        "http://127.0.0.1:%d/api/show" % int(info["port"]), data=b"{}",
-                        headers={"Content-Type": "application/json", "X-PK-Token": str(info["token"])},
-                        method="POST")
-                    with urllib.request.urlopen(req, timeout=3) as resp:
-                        ok = bool(json.loads(resp.read().decode("utf-8")).get("ok"))
-                except Exception:
-                    ok = False
-                if not ok:
+            old_ver = _session_version(info)
+            if old_ver is None or old_ver != VERSION:
+                locked = _take_over_from_old_version(info)
+                if locked is False:
+                    _fatal("检测到旧版打印急救箱还在运行，但没能自动关闭它。\n"
+                           "请到任务栏托盘右键旧版图标选「退出」，然后再双击本程序。")
+                    return 0
+            else:
+                # 同版本已有实例：唤起它的界面并退出，不重复起服务
+                r = _session_request(info, "show", timeout=3.0)
+                ok = bool(isinstance(r, dict) and r.get("ok"))
+                if not ok and info.get("port") and info.get("token"):
                     _open_window("http://127.0.0.1:%d/?t=%s" % (int(info["port"]), info["token"]))
-            return 0
+                return 0
 
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -3731,6 +3910,11 @@ def main(argv=None):
     url = "http://127.0.0.1:%d/?t=%s" % (CTX["port"], CTX["token"])
     _write_session(CTX["port"], CTX["token"])
     log_info("%s %s 启动；数据目录 %s；日志 %s" % (APP_NAME, VERSION, WORK_DIR, JOURNAL.path))
+    try:
+        _tpl = _ui_template()
+        log_info("界面模板已加载（来源：%s，%d 字符）" % (UI_CACHE.get("source") or "disk", len(_tpl)))
+    except Exception as exc:
+        log_err("界面模板预加载失败：%s" % exc)
 
     tray_icon = None
     if not args.no_tray:

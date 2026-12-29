@@ -44,7 +44,7 @@ def read(path):
 def check_python():
     import py_compile
     bad = []
-    for rel in ("app.py", "build.py", "kit_files.py", "tools/make_icon.py"):
+    for rel in ("app.py", "build.py", "kit_files.py", "embedded_ui.py", "tools/make_icon.py"):
         try:
             py_compile.compile(os.path.join(ROOT, rel), doraise=True)
         except Exception as exc:
@@ -162,6 +162,25 @@ def check_ps():
                 print("   ", line)
 
 
+def check_embedded_ui():
+    """内嵌界面兜底：embedded_ui.py 必须与 templates/index.html、assets/printkit.ico 一致。"""
+    try:
+        if ROOT not in sys.path:
+            sys.path.insert(0, ROOT)
+        import embedded_ui
+        html = read("templates/index.html")
+        ok = embedded_ui.index_html() == html
+        record(ok, "embedded_ui.py 与界面模板一致", "ok" if ok else "不一致，请运行 python tools/embed_ui.py")
+        icon = os.path.join(ROOT, "assets", "printkit.ico")
+        if os.path.isfile(icon):
+            with open(icon, "rb") as fh:
+                ico = fh.read()
+            ok2 = embedded_ui.favicon_bytes() == ico
+            record(ok2, "embedded_ui.py 与图标一致", "ok" if ok2 else "不一致，请运行 python tools/embed_ui.py")
+    except Exception as exc:
+        record(False, "embedded_ui.py 与界面模板一致", str(exc))
+
+
 def main():
     os.chdir(ROOT)
     print("== PrintKit selfcheck ==")
@@ -169,6 +188,7 @@ def main():
     check_versions()
     check_js()
     check_css()
+    check_embedded_ui()
     check_ps()
     fails = [r for r in results if not r[0]]
     print("== %d 项检查，%d 项通过，%d 项失败 ==" % (len(results), len(results) - len(fails), len(fails)))
