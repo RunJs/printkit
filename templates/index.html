@@ -501,6 +501,11 @@ body.wiz-on .wiz{display:flex}
 .wz-home-foot{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:26px;padding-top:18px;border-top:1px solid var(--line-2);font-size:14px;color:var(--muted)}
 .wz-home-foot button{background:none;border:0;color:var(--primary-ink);border-radius:999px;padding:3px 9px;margin:-3px -9px;font-size:14px;font-weight:500}
 .wz-home-foot button:hover{background:var(--primary-soft-2)}
+.wz-errlink{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:14px 0 0;box-shadow:var(--shadow-1);transition:.15s}
+.wz-errlink:hover{border-color:var(--primary-line);background:var(--primary-soft-2)}
+.wz-errlink b{display:block;font-size:16px;color:var(--ink)}
+.wz-errlink .sub{display:block;font-size:13px;color:var(--muted);font-weight:500;margin-top:2px}
+.wz-errlink .arr{color:var(--primary);font-weight:700;font-size:18px}
 .wz-card{background:var(--surface);border:1px solid var(--line-2);border-radius:16px;padding:24px 26px;box-shadow:var(--shadow-1)}
 .wz-field{display:block;margin-bottom:18px}
 .wz-field>span{display:block;font-size:15px;font-weight:600;margin-bottom:7px;color:var(--ink);line-height:1.55}
@@ -1054,20 +1059,18 @@ body.wiz-on .wiz{display:flex}
           </button>
         </div>
       </div>
-      <details class="wz-fold" id="wzFoldFix">
-        <summary>打印机卡住 / 队列有任务</summary>
-        <div class="wz-fold-body">
-          <p class="wz-small" style="margin-top:0">先看打印机是否卡纸、缺纸、没开机。第一个按钮清本机队列并重启打印服务；UOS 共享打印机补纸后仍不出纸，点第二个。</p>
-          <div class="wz-actions">
-            <button type="button" class="wz-btn" id="wzHomeFixBtn">清空队列 + 重启打印服务</button>
-            <button type="button" class="wz-btn ghost" id="wzHomeRecoverBtn">补纸后仍不出纸？恢复共享打印</button>
-          </div>
-          <div id="wzHomeFoldRes" class="wz-tiny" style="margin-top:10px"></div>
-        </div>
-      </details>
+      <div class="wz-card" id="wzQuickFix" style="margin-top:16px;padding:16px 18px;border-left:4px solid var(--primary)">
+        <div class="wz-small" style="margin:0 0 10px"><b>打印卡住 / 队列有任务？</b><br>先看打印机是否卡纸、缺纸、没开机。多数情况下，清空队列并重启打印服务就能恢复。</div>
+        <button type="button" class="wz-btn" id="wzHomeFixBtn">清空队列 + 重启打印服务 <span class="arr">→</span></button>
+        <div id="wzHomeFoldRes" class="wz-tiny" style="margin-top:8px"></div>
+      </div>
+      <button type="button" class="wz-errlink" id="wzErrLink">
+        <span><b>还是不行？打开错误速查</b><span class="sub">常见打印报错，按现象或错误代码查；点进去自动展开对应条目</span></span>
+        <span class="arr">→</span>
+      </button>
       <div class="wz-home-foot">
-        <span>Linux 要连 Windows 共享？<button type="button" id="wzUos">打开 Linux 连接卡 →</button></span>
-        <span><button type="button" id="wzErrLink">错误速查</button> · <button type="button" id="wzLedgerLink">本程序对系统做过的修改</button> · <button type="button" id="wzPro2">专业模式</button></span>
+        <span></span>
+        <span><button type="button" id="wzLedgerLink">本程序对系统做过的修改</button> · <button type="button" id="wzPro2">专业模式</button></span>
       </div>
     </section>
 
@@ -2689,6 +2692,8 @@ document.addEventListener('click', function(e){
     else openErrByKey(errHit.getAttribute('data-err-key'));
     return;
   }
+  var proEl = t.closest('[data-wz-pro]');
+  if(proEl){ wzOpenPro(proEl.getAttribute('data-wz-pro')); return; }
   var goEl = t.closest('[data-goto]');
   if(goEl){ go(goEl.dataset.goto); return; }
   var ippAddEl = t.closest('[data-ipp-add]');
@@ -3398,6 +3403,7 @@ function wzClientHostStep(){
         '</div>' +
       '</details>' +
       '<p class="wz-small">不知道对方地址也没关系，点上面的「找一找」就行。两台电脑要连同一个 Wi-Fi 或同一个路由器。</p>' +
+      '<p class="wz-small" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-2)">Linux 要连 Windows 共享？<button type="button" class="linkbtn" data-wz-pro="uos">打开 Linux 连接卡 →</button></p>' +
     '</div>'
   );
   var findBtn = $('#wzClientFind');
@@ -4033,8 +4039,6 @@ function wzInit(){
   $('#wzLocalGo').addEventListener('click', wzLocalRun);
   var hfix = $('#wzHomeFixBtn');
   if(hfix) hfix.addEventListener('click', function(){ wzGo('fix'); });
-  var hrec = $('#wzHomeRecoverBtn');
-  if(hrec) hrec.addEventListener('click', function(){ wzRecoverRun(hrec, $('#wzHomeFoldRes')); });
   var wrec = $('#wzRecoverGo');
   if(wrec) wrec.addEventListener('click', function(){ wzRecoverRun(wrec, $('#wzRecoverRes')); });
   var llink = $('#wzLedgerLink');
@@ -4043,7 +4047,6 @@ function wzInit(){
   if(elink) elink.addEventListener('click', function(){ wzOpenPro('errors'); });
   $('#wzPro').addEventListener('click', function(){ wzOpenPro('home'); });
   $('#wzPro2').addEventListener('click', function(){ wzOpenPro('home'); });
-  $('#wzUos').addEventListener('click', function(){ wzOpenPro('uos'); });
   $('#wzQuit').addEventListener('click', function(){ exitApp(); });
   $('#btnWizard').addEventListener('click', wzOpenWizard);
   /* 专业模式 · 修改记录页 */

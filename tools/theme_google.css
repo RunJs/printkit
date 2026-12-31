@@ -493,6 +493,11 @@ body.wiz-on .wiz{display:flex}
 .wz-home-foot{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:26px;padding-top:18px;border-top:1px solid var(--line-2);font-size:14px;color:var(--muted)}
 .wz-home-foot button{background:none;border:0;color:var(--primary-ink);border-radius:999px;padding:3px 9px;margin:-3px -9px;font-size:14px;font-weight:500}
 .wz-home-foot button:hover{background:var(--primary-soft-2)}
+.wz-errlink{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:14px 0 0;box-shadow:var(--shadow-1);transition:.15s}
+.wz-errlink:hover{border-color:var(--primary-line);background:var(--primary-soft-2)}
+.wz-errlink b{display:block;font-size:16px;color:var(--ink)}
+.wz-errlink .sub{display:block;font-size:13px;color:var(--muted);font-weight:500;margin-top:2px}
+.wz-errlink .arr{color:var(--primary);font-weight:700;font-size:18px}
 .wz-card{background:var(--surface);border:1px solid var(--line-2);border-radius:16px;padding:24px 26px;box-shadow:var(--shadow-1)}
 .wz-field{display:block;margin-bottom:18px}
 .wz-field>span{display:block;font-size:15px;font-weight:600;margin-bottom:7px;color:var(--ink);line-height:1.55}
