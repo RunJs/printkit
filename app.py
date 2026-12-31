@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.9
+打印急救箱 PrintKit v1.3.0-beta.10
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -42,7 +42,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.9"
+VERSION = "1.3.0-beta.10"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -485,7 +485,7 @@ $dir = Join-Path $env:windir 'System32\spool\PRINTERS'
 try {
 $isAdmin = $false
 try { $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
-if(-not $isAdmin){ Out-Json @{ ok=$false; code='NEED_ADMIN'; error='需要管理员权限才能清理系统打印缓存（C:\Windows\System32\spool\PRINTERS）。请点「退出程序」后重新双击打开，在 Windows 弹窗里点「是」。'; dir=$dir }; exit 0 }
+if(-not $isAdmin){ Out-Json @{ ok=$false; code='NEED_ADMIN'; error='需要管理员权限才能清理打印缓存。请退出程序后重新打开，在弹窗里点「是」。'; dir=$dir }; exit 0 }
 if(-not (Test-Path -LiteralPath $dir)){ Out-Json @{ ok=$false; code='NO_DIR'; error="找不到打印缓存文件夹：$dir"; dir=$dir }; exit 0 }
 try { Add-Type -Namespace PkNative -Name Fs -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, int dwFlags);' -ErrorAction SilentlyContinue } catch {}
 function Schedule-Delete([string]$p){
@@ -978,7 +978,7 @@ COMPAT_ITEMS = [
     {
         "id": 1, "key": "rpc", "title": "关闭打印 RPC 隐私认证",
         "solves": "0x0000011b", "risk": "中",
-        "desc": "Win10/11 默认强制 RPC 隐私认证，旧主机或旧驱动会直接拒绝共享连接。关掉它恢复兼容，代价是打印 RPC 不再强制加密。",
+        "desc": "Win10/11 要求更严格的 RPC 认证，旧主机/驱动连不上；关闭可恢复兼容，但 RPC 不再强制加密。",
         "path": r"HKLM:\SYSTEM\CurrentControlSet\Control\Print",
         "regpath": r"HKLM\SYSTEM\CurrentControlSet\Control\Print",
         "values": [("RpcAuthnLevelPrivacyEnabled", 0)],
@@ -987,7 +987,7 @@ COMPAT_ITEMS = [
     {
         "id": 2, "key": "guest", "title": "允许来宾访问",
         "solves": "拒绝访问 / 连 Win7 老主机", "risk": "中",
-        "desc": "Win10 1709 以后默认禁止匿名访问 SMB 共享，连 Win7 的打印机常报「拒绝访问」。开启后允许来宾身份读取共享（即允许不安全的来宾登录）。",
+        "desc": "Win10 1709 后默认禁止匿名访问 SMB，连 Win7 共享常报拒绝访问；开启后允许来宾读共享。",
         "path": r"HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
         "regpath": r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
         "values": [("AllowInsecureGuestAuth", 1)],
@@ -1014,7 +1014,7 @@ COMPAT_ITEMS = [
     {
         "id": 5, "key": "pnp", "title": "放宽驱动安装限制",
         "solves": "0x00000bcb / 无法安装驱动", "risk": "中",
-        "desc": "允许非管理员安装共享打印机下发的驱动，并信任指定服务器下发的驱动包（Point and Print 限制）。这是 PrintNightmare 之后的默认限制，放宽会降低防护。",
+        "desc": "允许非管理员安装共享打印机下发的驱动并信任指定服务器驱动包（Point and Print）；放宽会降低安全性。",
         "path": r"HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint",
         "regpath": r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint",
         "values": [("RestrictDriverInstallationToAdministrators", 0), ("Restricted", 0), ("TrustedServers", 0)],
@@ -1278,7 +1278,7 @@ def _existing_printer_payload(ex, host="", queue="", url="", port=""):
     st = _s(ex.get("status")) or "Normal"
     next_text = "原来的设置没有动，直接用它打印就行。可以点「打印一张测试页」确认能出纸。"
     if st not in ("Normal", "Unknown", ""):
-        next_text = "它当前状态是「%s」：先在系统里把它恢复（查电源、纸、连接），不要重复添加一份；修好后点「打印一张测试页」确认。" % st
+        next_text = "当前状态「%s」：先查电源、纸、连接，不要重复添加；修好后打测试页确认。" % st
     return {
         "ok": True,
         "message": "这台打印机本机已经连好了：%s，不用再添加" % nm,
@@ -1753,7 +1753,7 @@ def _ipp_recover_one(t):
         it["ok"] = True
         it["text"] = "对方队列一切正常，没有积压任务；重新打印一页试试。"
     elif state2 != 5 and it["jobsAfter"] > 0:
-        it["text"] = ("对方队列里还有 %d 个任务（%s）。已尝试恢复；若 1 分钟内仍不出纸，说明卡在统信 UOS 的驱动上（如 Canon CAPT），请重启统信 UOS。" % (it["jobsAfter"], it["stateText"] or "未知"))
+        it["text"] = ("对方队列还有 %d 个任务（%s）。已尝试恢复；1 分钟内仍不出纸就重启统信 UOS。" % (it["jobsAfter"], it["stateText"] or "未知"))
         it["needLinux"] = True
     else:
         it["needLinux"] = True
@@ -1790,15 +1790,15 @@ def _attach_remote_purge(res):
         res["message"] = (res.get("message") or "") + "；但对方电脑（统信 UOS）上的队列没清干净"
         advice.append({
             "level": "warn", "title": "对方电脑（统信 UOS）队列还没清掉",
-            "text": "Windows 这边已经清空；任务还留在 UOS 的 CUPS 队列里，而 UOS 的 CUPS 默认只允许本机管理员清队列，Windows 匿名请求会被拒绝。请到 UOS 上处理：直接重启统信 UOS 电脑最省事（重启后积压任务会继续打印），或在 UOS 终端执行 cancel -a -x 清空。",
+            "text": "本机已清空，但任务还留在 UOS 的 CUPS 队列里（UOS 默认只允许本机管理员清队列）。请在 UOS 上处理：重启统信 UOS 最省事，或终端执行 cancel -a -x。",
             "steps": [
-                {"text": "最省事：重启统信 UOS 电脑——重启后旧任务会继续打印，打完即彻底恢复。"},
-                {"text": "会用 UOS 终端的话：先 lpstat -o 看还有哪些任务，再执行 cancel -a -x（权限不够就加 sudo）。"},
-                {"text": "清完后回到 Windows 重新打一页测试页；不要再反复删装 Windows 上的打印机。"}
+                {"text": "重启统信 UOS（最省事），旧任务会继续打印。"},
+                {"text": "或终端执行 cancel -a -x 清空（必要时加 sudo）。"},
+                {"text": "清完后回 Windows 打一页测试页；别再删装 Windows 打印机。"}
             ]})
         if any(x.get("auth") for x in remote):
             advice.append({"level": "info", "title": "为什么远程清不掉",
-                           "text": "UOS 的 CUPS 默认只允许本机管理员（lpadmin / @SYSTEM）取消或清空任务；Windows 这边没有 UOS 账号密码，被拒绝是正常的，不是程序出错。"})
+                           "text": "UOS 的 CUPS 默认只允许本机管理员清空任务；Windows 没有 UOS 账号密码，被拒绝属正常限制。"})
     res["advice"] = advice
     try:
         log_info("远程队列清理：%s" % "；".join(["%s/%s %s" % (x.get("host"), x.get("queue"), x.get("text")) for x in remote]))
@@ -1814,7 +1814,7 @@ def api_ipp_recover(a):
         return {"ok": False, "message": "本机没有连到 Linux / 统信 UOS 共享的打印机",
                 "error": "没有找到端口为 http://…:631/printers/… 的打印机。",
                 "advice": [{"level": "info", "title": "先确认打印机是怎么连的",
-                            "text": "打印机直接插在本机或走 9100 / SMB 共享：用上面的「一键修复：清空队列 + 重启打印服务」。打印机在另一台统信 UOS 上共享：先到「连其他电脑的打印机」把它连上，再回来点这个按钮。"}]}
+                            "text": "直连本机或走 9100 / SMB：用上面的「一键修复」。UOS 共享打印机：先到「连其他电脑的打印机」连上，再点此按钮。"}]}
     items = []
     for t in targets:
         it = _ipp_recover_one(t)
@@ -1833,19 +1833,19 @@ def api_ipp_recover(a):
     if not need and all(x.get("ok") for x in items):
         message = "共享打印机检查完成：队列状态已恢复正常"
         advice.append({"level": "info", "title": "如果现在还是不出纸",
-                       "text": "请重启统信 UOS 电脑。你这次遇到的「缺纸后补纸仍不打印」，实测只有重启 UOS 才彻底恢复；重启后原来积压的任务会继续打印，打完就正常了。"})
+                       "text": "仍不出纸就重启统信 UOS（实测有效）；积压任务会在重启后继续打印。"})
     else:
         message = "Windows 端能做的已经做完，但共享打印机还卡着：请重启统信 UOS"
         advice.append({"level": "warn", "title": "请重启统信 UOS（实测有效）",
-                       "text": "补纸后任务卡住，是对方 Linux 的打印服务或驱动（如 Canon CAPT）卡死了，Windows 端无法重启它；删掉重装 Windows 打印机、清 Windows 队列都没用。请直接重启统信 UOS 电脑——重启后积压的任务会继续打印，打完即彻底恢复。",
+                       "text": "补纸后卡住是 UOS 端打印服务或驱动（如 Canon CAPT）卡死，Windows 无法重启它；删装打印机、清本机队列都没用。请重启统信 UOS，积压任务会继续打完。",
                        "steps": [
-                           {"text": "重启统信 UOS 电脑（最可靠）。"},
-                           {"text": "若方便进 UOS 终端，也可先试：sudo systemctl restart cups；Canon CAPT 驱动再试 sudo service ccpd restart（服务名可用 systemctl list-units | grep -i ccp 确认）。"},
-                           {"text": "等积压任务全部打完后，回 Windows 重新打一页测试页确认。"}
+                           {"text": "重启统信 UOS 电脑。"},
+                           {"text": "或用 UOS 终端：sudo systemctl restart cups；Canon CAPT 再试 sudo service ccpd restart。"},
+                           {"text": "等积压任务打完后，回 Windows 打测试页确认。"}
                        ]})
         if any(x.get("auth") for x in items):
             advice.append({"level": "info", "title": "为什么不能远程恢复",
-                           "text": "统信 UOS 的 CUPS 默认只允许本机管理员（lpadmin / @SYSTEM）暂停、恢复或清空队列；Windows 这边没有 UOS 的账号密码，CUPS 会拒绝。这是正常的安全机制，不是程序出错。"})
+                           "text": "UOS 的 CUPS 默认只允许本机管理员暂停/恢复/清空队列；Windows 没有 UOS 账号密码，被拒绝属正常安全限制。"})
     return {"ok": True, "message": message, "lines": lines, "advice": advice,
             "data": {"items": items, "needLinux": need}}
 
@@ -1899,7 +1899,7 @@ def api_ipp_discover(a):
     if not items:
         return {"ok": True, "message": "631 能连上，但对方 CUPS 里没有共享的打印机队列",
                 "data": {"host": host, "items": []},
-                "advice": [{"level": "warn", "title": "怎么回事", "text": "对方可能还没在 Linux 的「打印管理器」里共享打印机，或队列名不是英文数字。在 Linux 上打开 http://127.0.0.1:631/printers/ 确认队列存在并处于 Shared / Accepting Jobs 状态。"}]}
+                "advice": [{"level": "warn", "title": "怎么回事", "text": "对方可能还没在 Linux 打印管理器里共享，或队列名不是英文数字。请在 Linux 上确认队列存在且为 Shared / Accepting Jobs。"}]}
     already = [x["name"] for x in items if x.get("existingName")]
     msg = "在 %s 上找到 %d 台共享打印机" % (host, len(items))
     if already:
@@ -1958,7 +1958,7 @@ def api_ipp_add(a):
                        "IPP 端口 %s（%s）" % (url, drv), {"name": nm, "port": url, "queue": queue})
         msg = ("这台 Linux 共享打印机已经连接过：%s" % nm) if already else ("打印机已添加：%s" % nm)
         return {"ok": True, "message": msg, "lines": lines,
-                "advice": [{"level": "info", "title": "下一步", "text": "点「打印一张测试页」或右键该打印机 →「打印机属性」→「打印测试页」，能出纸即完成。第一次打印若提示输入账号密码，是对方 CUPS 开了认证，需要在 Linux 的打印管理器里关掉认证再试。"}],
+                "advice": [{"level": "info", "title": "下一步", "text": "点「打印一张测试页」验证；若提示输入账号密码，请在 Linux 打印管理器里关闭认证再试。"}],
                 "data": {"name": nm, "printer": res, "port": url, "url": url, "queue": queue, "driver": drv, "already": already}}
     err = res.get("error") or "未知错误"
     code = res.get("code") or ""
@@ -1987,16 +1987,19 @@ def api_status(a):
     raw_printers = res.get("printers") if isinstance(res.get("printers"), list) else None
     pc_raw = int(res.get("printerCount") if res.get("printerCount") is not None else -1)
     if raw_printers is not None:
-        real_n = len(_real_printers(raw_printers))
+        real_list = _real_printers(raw_printers)
+        real_n = len(real_list)
         virt_n = max(0, len(raw_printers) - real_n)
     else:
-        real_n, virt_n = pc_raw, 0
+        real_list, real_n, virt_n = [], pc_raw, 0
+    unique_n, dup_n = _device_stats(real_list)
     data = {
         "app": APP_NAME, "version": VERSION, "displayVersion": DISPLAY_VERSION, "admin": bool(res.get("admin")),
         "os": res.get("os", ""), "osVersion": res.get("osVersion", ""), "build": res.get("build", ""),
         "arch": res.get("arch", ""), "host": res.get("host", ""), "user": res.get("user", ""),
         "psver": res.get("psver", ""), "spooler": res.get("spooler") or {}, "queue": int(res.get("queue") or 0),
         "printerCount": real_n, "realPrinterCount": real_n, "virtualPrinterCount": virt_n,
+        "uniquePrinterCount": unique_n, "duplicatePrinterCount": dup_n,
         "defaultPrinter": _s(res.get("defaultPrinter")),
         "ips": res.get("ips") or [],
         "dirs": {"work": WORK_DIR, "drivers": DRIVERS_DIR, "kit": KIT_DEFAULT_DIR, "logs": LOG_DIR, "output": OUTPUT_DIR},
@@ -2078,6 +2081,9 @@ def api_overview(a):
     data["realPrinterCount"] = len(real_printers)
     data["defaultPrinter"] = _s(d.get("defaultPrinter"))
     data["virtualPrinterCount"] = max(0, len(printers) - len(real_printers))
+    unique_n, dup_n = _device_stats(real_printers)
+    data["uniquePrinterCount"] = unique_n
+    data["duplicatePrinterCount"] = dup_n
     summary = "%d 台真实打印机 · %d 个端口 · %d 个共享 · 队列 %d" % (
         len(real_printers), len(ports), len(shares), int(d.get("queue") or 0))
     adv.sort(key=lambda x: {"err": 0, "warn": 1, "info": 2}.get(x["level"], 3))
@@ -2142,16 +2148,16 @@ def api_probe(a):
         if 631 in opened_ports:
             if cups_ok:
                 verdict.append({"level": "ok", "title": "631 可用：找到 %d 台 Linux 共享打印机（CUPS / IPP）" % len(cups),
-                                "text": "这就是 Linux（统信 UOS / 麒麟等）共享出来的打印机：Windows 可直接走 IPP 连接，不用装厂商驱动，也不用修 SMB。在下方列表点「连接它」，或到「Windows 客户端 → 方式 C」。",
+                                "text": "这是 Linux（UOS / 麒麟等）共享的打印机：可直接走 IPP，不用装厂商驱动，也不用修 SMB。在下方点「连接它」，或到「客户端 → 方式 C」。",
                                 "goto": "client", "label": "去方式 C（IPP）"})
             else:
                 verdict.append({"level": "ok", "title": "631 可用：支持 IPP 打印",
-                                "text": "对方可能是 Linux（统信 UOS / 麒麟）共享打印机。到「Windows 客户端 → 方式 C」填这个 IP，程序会自动列出共享队列并连接；Linux 客户端可用 ipp://主机IP:631/printers/共享名。",
+                                "text": "对方可能是 Linux 共享打印机。到「客户端 → 方式 C」填这个 IP，程序会列出队列并连接；Linux 客户端用 ipp://主机IP:631/printers/共享名。",
                                 "goto": "client", "label": "去方式 C（IPP）"})
         if 515 in opened_ports:
             verdict.append({"level": "ok", "title": "515 可用：支持 LPD 打印", "text": "Linux（UOS / 麒麟 / Deepin / Ubuntu）走 lpd://主机IP/共享名；Windows 也可建 LPR 端口。", "goto": "uos", "label": "查看 Linux 连接卡"})
         if 445 in opened_ports:
-            verdict.append({"level": "ok", "title": "445 可用：SMB 共享通道可达", "text": "Windows 客户端可以用「方式 A」加共享打印机；若报 0x0000011b / 709 再按诊断处理。", "goto": "client", "label": "去加共享打印机"})
+            verdict.append({"level": "ok", "title": "445 可用：SMB 共享可达", "text": "Windows 客户端可以用「方式 A」加共享打印机；若报 0x0000011b / 709 再按诊断处理。", "goto": "client", "label": "去加共享打印机"})
         if not opened_ports:
             verdict.append({"level": "err", "title": "所有打印端口都不可达", "text": "先确认主机开机、和本机在同一网段、主机防火墙放行 445/515/631/9100；也检查主机是否禁用了网络发现。", "goto": "host", "label": "去放行端口"})
         if 445 not in opened_ports and (9100 in opened_ports or 515 in opened_ports or 631 in opened_ports):
@@ -2211,7 +2217,7 @@ def _spool_clear_advice(res):
     elif code == "LEFT_FILES":
         names = res.get("left") or []
         advice.append({"level": "err", "title": "还有文件删不掉",
-                       "text": "残留文件：%s。通常是打印服务刚停还有程序占用，或文件权限被改过。重启电脑后再点一次；仍不行就在管理员命令提示符里依次执行：net stop spooler、del /f /q \"C:\\Windows\\System32\\spool\\PRINTERS\\*\"、net start spooler。" % "、".join(names[:6])})
+                       "text": "残留：%s。多为仍被占用或权限异常。重启后再试；仍不行在管理员命令提示符执行：net stop spooler、del /f /q \"C:\\Windows\\System32\\spool\\PRINTERS\\*\"、net start spooler。" % "、".join(names[:6])})
     elif code == "STOP_FAILED":
         advice.append({"level": "err", "title": "打印服务停不下来", "text": "可能有程序占着打印服务。重启电脑后再点一次；或在 Windows「服务」里手动停止 Print Spooler 后重试。"})
     elif code == "SERVICE_FAILED":
@@ -3028,6 +3034,36 @@ def _is_virtual_printer(p):
 
 def _real_printers(printers):
     return [p for p in (printers or []) if not _is_virtual_printer(p)]
+
+
+def _printer_device_key(p):
+    """归并同一台物理设备的多个队列（用于「几台设备」去重计数，避免把残留队列算成多台打印机）。"""
+    port = _s((p or {}).get("port"))
+    host = _s((p or {}).get("host"))
+    m = re.match(r"^https?://([^/:]+)(?::(\d+))?/printers/([^/?#]+)", port, re.I)
+    if m:
+        return "ipp:%s:%s/%s" % (m.group(1).lower(), m.group(2) or "631", urllib.parse.unquote(m.group(3)).lower())
+    if host:
+        return "ip:%s" % host.lower()
+    mm = re.match(r"^(?:IP|LPR)_((?:\d{1,3}\.){3}\d{1,3})", port, re.I)
+    if mm:
+        return "ip:%s" % mm.group(1)
+    if re.match(r"^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$", port.strip()):
+        return "ip:%s" % port.strip().split(":")[0]
+    if port.startswith("\\\\"):
+        return "smb:%s" % port.lower()
+    if port:
+        return "port:%s" % port.lower()
+    return "name:%s" % _s((p or {}).get("name")).lower()
+
+
+def _device_stats(real_printers):
+    """返回 (去重后的设备数, 重复/残留队列数)。"""
+    seen = set()
+    for p in real_printers or []:
+        seen.add(_printer_device_key(p))
+    n = len(real_printers or [])
+    return len(seen), max(0, n - len(seen))
 
 
 def _filter_real_drivers(items):
