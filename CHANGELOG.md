@@ -6,6 +6,44 @@
 
 ---
 
+## v1.3.0-beta.9 — 2026-12-31
+
+**主题：按 beta.8 实测截图收口——测试页发送前检查 UOS 可达性与队列状态，不再弹「错误 0x2ef3」；简易模式删掉重复的 PRINTERS 按钮、区块与说明。**
+
+### 起因（beta.8 实测反馈）
+
+1. 默认打印机设为 UOS 共享的 Canon 后点「打印测试页」，Windows 弹「打印机：操作无法完成(错误 0x000002ef3)」；UOS 已开机、仅锁屏。
+2. 首页折叠区蓝色打开按钮右侧还有白色「一键清空 PRINTERS 文件夹（保留文件夹）」，点进蓝按钮的修复页里又出现同一功能。
+3. 修复页下方「资源管理器提示拒绝访问 / 缓存总是清不掉？」整块多余。
+4. 首页按钮下方「清的是 C:\Windows\...」说明文字多余（白色按钮的二次确认弹窗已有相同提示）。
+
+### 根因
+
+- `api_test_page` 之前不做任何检查，直接把打印机名交给 `rundll32 printui.dll,PrintUIEntry /k`；目标 IPP 主机不可达（复测时 UOS 原 IP 的 631 端口超时，同网段扫描没有 631 主机，仅奔图打印机在线；锁屏休眠断网或重启后 IP 变化最常见）或 CUPS 队列停止时，Windows 后台就会弹 0x2ef3 系统错误框；而 rundll32 返回 0，旧逻辑还回「测试页已发出」，界面转圈后误报成功。
+- beta.8 把 PRINTERS 清理并入 `clear_queue` 后，简易模式里原来的 PRINTERS 按钮/区块/说明都成了重复入口。
+
+### 本轮改动
+
+1. **测试页预检（`api_test_page`）**
+   - 从 `_local_printers_snapshot` 找到该打印机端口；匹配 `^https?://host[:port]/printers/<队列>` 时：
+     - `tcp_open(host, 631, 1.2)` 失败 → `ok=false`、`data.unreachable=true`，中文消息「对方电脑（IP）现在连不上，测试页没有发送」+ 两条建议（解锁 UOS 确认不休眠断网 / UOS 重启后 IP 变了去「连其他电脑的打印机」重新查找）；**不调用 printui**，不弹 0x2ef3。
+     - `_ipp_printer_status` 显示 `state=5 Stopped` / `paused` / `accepting=false` → 不发测试页，提示队列状态并引导先「一键尝试恢复共享打印」或重启 UOS，`data.queueStopped=true`。
+     - `_ipp_printer_status` 网络错误 → `unreachable`。
+   - 本地打印机列表非空但找不到该名称 → `ok=false`「找不到这台打印机（可能已被删除或改名）」。
+   - `templates/index.html` `wzTestPage` 失败时把 `message + error + advice` 一起渲染到结果区（原来只有一行红字）。
+2. **简易模式做减法**
+   - 首页折叠区删除 `#wzHomeSpoolBtn` 与下方提示段落；保留蓝色 `#wzHomeFixBtn` + `#wzHomeRecoverBtn`；结果容器改名 `#wzHomeFoldRes`（绑定同步）。
+   - 修复页删除 `.wz-spool-box` 整块（含 `#wzSpoolGo` / `#wzSpoolRes`）。
+   - 删除前端 `wzSpoolRun` 函数与相关绑定；错误速查第 23 条步骤 2 改为通过蓝按钮的一键修复清理 PRINTERS。
+3. 版本三处升至 `1.3.0-beta.9`；README、PRD、开发手册同步。
+
+### 验证
+
+- 真实环境（UOS 原 IP 不可达时）`api_test_page("UOS共享-Canon-LBP3000")` 返回 `unreachable` 中文提示（2.66s），未调用 printui、未弹窗；模拟队列 Stopped（monkeypatch）返回 `queueStopped` 提示；模拟找不到打印机返回「找不到这台打印机」。
+- 无头 Edge 复核：首页折叠区只剩蓝按钮 + 恢复按钮、无「清的是…」段落；修复页无 PRINTERS 区块；错误速查仍 24 条；`selfcheck` 12/12。
+
+---
+
 ## v1.3.0-beta.8 — 2026-12-31
 
 **主题：两次现场实测整改——统信 UOS 共享打印机「缺纸/补纸后仍不出纸」的一键尝试恢复与「请重启 UOS」明确提示；清队列/清缓存真正覆盖 UOS 端并如实报告；Windows 清空队列更彻底、不再轻易报「仅清除部分、有残余」。**

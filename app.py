@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.8
+打印急救箱 PrintKit v1.3.0-beta.9
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -42,7 +42,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.8"
+VERSION = "1.3.0-beta.9"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -2755,6 +2755,58 @@ def api_test_page(a):
     name = _s(a.get("name"))
     if not name or not valid_printer_name(name):
         return {"ok": False, "message": "打印机名称不合法", "error": "请选择本机已安装的打印机。"}
+
+    # 通过 IPP 共享（统信 UOS / Linux）的打印机：发测试页前先确认对方 631 可达、队列不是停止/暂停。
+    # 否则 Windows 会直接弹出看不懂的「操作无法完成(错误 0x2ef3)」，旧逻辑还会误报“测试页已发出”。
+    try:
+        local, _d = _local_printers_snapshot(timeout=15)
+    except Exception:
+        local = []
+    pr = next((p for p in (local or []) if _s(p.get("name")) == name), None)
+    if local and pr is None:
+        return {"ok": False, "message": "找不到这台打印机",
+                "error": "本机打印机列表里没有「%s」（可能已被删除或改名），请刷新页面后重试。" % name}
+    port = _s((pr or {}).get("port"))
+    m = re.match(r"^https?://([^/:]+)(?::(\d+))?/printers/([^/?#]+)", port, re.I) if pr else None
+    if m:
+        host = m.group(1)
+        pnum = int(m.group(2) or 631)
+        queue = urllib.parse.unquote(m.group(3))
+        opened, _ms = tcp_open(host, pnum, 1.2)
+        if not opened:
+            log_err("测试页未发：%s 的对方主机 %s:%d 连不上" % (name, host, pnum))
+            return {"ok": False,
+                    "message": "对方电脑（%s）现在连不上，测试页没有发送" % host,
+                    "error": "连不上 %s:%d。UOS 锁屏后可能休眠/断网，或重启后 IP 变了。" % (host, pnum),
+                    "advice": [
+                        {"level": "warn", "title": "先在 UOS 上看两件事",
+                         "text": "① 解锁 UOS 屏幕，确认它没有休眠断网（能打开网页即可）；② 如果 UOS 刚重启过、IP 变了：到「连其他电脑的打印机」重新查找并连接它。"},
+                        {"level": "info", "title": "为什么没有弹 Windows 的报错框",
+                         "text": "程序发测试页前先检查了对方的 631 端口；连不上就不发，避免 Windows 弹出看不懂的「错误 0x2ef3」。"},
+                    ],
+                    "data": {"unreachable": True, "host": host, "port": pnum}}
+        st = _ipp_printer_status(host, queue, port=pnum)
+        if st.get("net"):
+            return {"ok": False,
+                    "message": "对方电脑（%s）没有响应，测试页没有发送" % host,
+                    "error": "连接 %s:%d 中途断了。" % (host, pnum),
+                    "advice": [{"level": "warn", "title": "先解锁 UOS 并确认网络", "text": "UOS 锁屏后可能休眠断网；确认后重新点一次测试页。"}],
+                    "data": {"unreachable": True, "host": host, "port": pnum}}
+        if st.get("ok"):
+            state = int(st.get("state") or 0)
+            reasons = " ".join(str(x) for x in (st.get("reasons") or [])).lower()
+            if state == 5 or "paused" in reasons or st.get("accepting") is False:
+                why = st.get("stateText") or "已停止"
+                if st.get("reasons"):
+                    why += "（%s）" % "、".join(str(x) for x in (st.get("reasons") or []))
+                log_err("测试页未发：%s 的队列 %s 状态为 %s" % (name, queue, why))
+                return {"ok": False,
+                        "message": "对方 UOS 的打印队列现在是停止/暂停状态，测试页发不出去",
+                        "error": "队列 %s 状态：%s。此时 Windows 发测试页会失败并弹「错误 0x2ef3」。" % (queue, why),
+                        "advice": [{"level": "warn", "title": "先恢复 UOS 队列，再打测试页",
+                                    "text": "点本页的「一键尝试恢复共享打印」试试；恢复不了就重启统信 UOS（实测有效，重启后积压任务会继续打印）。"}],
+                        "data": {"queueStopped": True, "host": host, "queue": queue, "state": state}}
+
     res = run_exec(["rundll32.exe", "printui.dll,PrintUIEntry", "/k", "/n", name], timeout=30)
     if res["ok"]:
         log_ok("已发送测试页：%s" % name)

@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)
 
 APP_NAME = "打印急救箱"
-VERSION = "1.3.0-beta.8"
+VERSION = "1.3.0-beta.9"
 
 
 def build(test=False):

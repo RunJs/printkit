@@ -1056,14 +1056,12 @@ body.wiz-on .wiz{display:flex}
       <details class="wz-fold" id="wzFoldFix">
         <summary>打印机卡住了、打不出纸 / 队列里有任务卡着</summary>
         <div class="wz-fold-body">
-          <p class="wz-small" style="margin-top:0">这一步要顺手看看打印机：是不是卡纸、缺纸、没开电源。点按钮会清空卡住的队列并重启打印服务。</p>
+          <p class="wz-small" style="margin-top:0">这一步要顺手看看打印机：是不是卡纸、缺纸、没开电源。点第一个按钮会清空卡住的队列并重启打印服务；打印机接在统信 UOS 等另一台电脑上、补纸后仍不出纸时，点第二个按钮。</p>
           <div class="wz-actions">
             <button type="button" class="wz-btn" id="wzHomeFixBtn">打开「清空队列 + 重启打印服务」</button>
-            <button type="button" class="wz-btn ghost" id="wzHomeSpoolBtn">一键清空 PRINTERS 文件夹（保留文件夹）</button>
             <button type="button" class="wz-btn ghost" id="wzHomeRecoverBtn">补纸后仍不出纸？一键恢复共享打印</button>
           </div>
-          <div id="wzHomeSpoolRes" class="wz-tiny" style="margin-top:10px"></div>
-          <p class="wz-tiny" style="margin:8px 0 0">前两个按钮清的是本机 <code>C:\Windows\System32\spool\PRINTERS</code> 并重启打印服务（文件夹保留；正在排队的文档会丢失）。打印机接在统信 UOS 等另一台电脑上时，用第三个按钮：会尝试恢复/清空对方队列，恢复不了会直接提示「请重启 UOS」。</p>
+          <div id="wzHomeFoldRes" class="wz-tiny" style="margin-top:10px"></div>
         </div>
       </details>
       <div class="wz-home-foot">
@@ -1125,11 +1123,6 @@ body.wiz-on .wiz{display:flex}
         <hr class="wz-hr">
         <button type="button" class="wz-big" id="wzFixGo">一键修复：清空队列 + 重启打印服务 <span class="arr">→</span></button>
         <div id="wzFixResult"></div>
-        <div class="wz-spool-box">
-          <p class="wz-small" style="margin:0 0 8px"><b>资源管理器提示「拒绝访问」/ 缓存总是清不掉？</b><br>直接清空 <code>C:\Windows\System32\spool\PRINTERS</code> 里的<b>全部文件</b>（文件夹保留），停打印服务 → 清文件 → 重新启动服务。正在排队的文档会丢失。</p>
-          <button type="button" class="wz-btn ghost" id="wzSpoolGo">一键清空 PRINTERS 文件夹（保留文件夹）</button>
-          <div id="wzSpoolRes" class="wz-tiny" style="margin-top:8px"></div>
-        </div>
       </div>
       <div class="wz-card" style="margin-top:16px">
         <h3 style="margin:0 0 6px;font-size:16px;font-weight:800">补纸 / 卡纸后还是不出纸？</h3>
@@ -2491,7 +2484,7 @@ var ERROR_BOOK = [
    cause:'这个文件夹只有管理员和系统账户能完全访问，普通权限的资源管理器或第三方文件管理器打开就会报「拒绝访问」；正在排队的坏任务也会占用它。',
    steps:[
      '不要用文件管理器手动删。点下面的按钮到「主机端修复」，用程序的管理员权限一键清空：停打印服务 → 删除里面的全部文件 → 文件夹保留 → 重启服务。',
-     '简易向导里也可以：首页最下面展开「打印机卡住了」→ 点「一键清空 PRINTERS 文件夹（保留文件夹）」。',
+     '简易向导里也可以：首页最下面展开「打印机卡住了」→ 点「打开「清空队列 + 重启打印服务」」，里面的一键修复同样会把 PRINTERS 清干净。',
      '仍提示拒绝访问：确认程序是以管理员身份运行的（弹窗点了「是」）；还不行就重启电脑后再点一次。'
    ], goto:'host', label:'去一键清空打印缓存'},
   {code:'无错误码', title:'缺纸 / 补纸后仍不出纸，任务卡在统信 UOS 共享打印机里', where:'linux', cat:'linux',
@@ -3310,50 +3303,6 @@ function wzRecoverRun(btn, resEl){
   });
 }
 
-/* 一键清空 PRINTERS 文件夹（保留文件夹）：简易向导两个入口共用 */
-function wzSpoolRun(btn, resEl){
-  confirmBox({
-    title:'清空打印缓存文件夹（PRINTERS）',
-    html:'将停止 Print Spooler，删除 <code>C:\\Windows\\System32\\spool\\PRINTERS</code> 里的<b>全部文件</b>（文件夹保留），然后重新启动打印服务。<br><br>正在排队的文档会丢失；打印机、驱动、端口设置都不会动。',
-    okText:'清空并重启服务', danger:true
-  }).then(function(ok){
-    if(!ok) return;
-    var old = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = '<span class="wz-spin"></span>正在清空打印缓存…';
-    api('clear_spool').then(function(r){
-      btn.disabled = false; btn.innerHTML = old;
-      var h;
-      if(r.ok){
-        var remoteBad = !!(r.data && r.data.remote && r.data.remoteOk === false);
-        var advHtml = '';
-        (r.advice || []).forEach(function(a){
-          advHtml += '<div style="margin-top:8px"><b>' + esc(a.title || '') + '</b>' + (a.text ? '<div>' + esc(a.text) + '</div>' : '');
-          if(a.steps && a.steps.length){
-            advHtml += '<ol style="margin:4px 0 0 18px;padding:0">' + a.steps.map(function(s){ return '<li>' + esc(typeof s === 'string' ? s : (s.text || '')) + '</li>'; }).join('') + '</ol>';
-          }
-          advHtml += '</div>';
-        });
-        h = '<div class="wz-note" style="margin:0;' + (remoteBad
-            ? 'background:var(--amber-soft);border-color:var(--amber-line);border-left-color:var(--amber);color:var(--amber-ink)'
-            : 'background:var(--green-soft);border-color:var(--green-line);border-left-color:var(--green);color:var(--green-ink)') +
-            '"><b>' + (remoteBad ? '! ' : '✓ ') + esc(r.message || '已清空') + '</b>' +
-            ((r.lines && r.lines.length) ? '<div class="wz-tiny" style="margin-top:6px">' + r.lines.map(function(l){ return esc(l); }).join('<br>') + '</div>' : '') +
-            advHtml + '</div>';
-        if(remoteBad) toast('本机已清空，但 UOS 队列没清掉，请看提示', 'warn');
-        else toast('PRINTERS 文件夹已清空，打印服务已重启', 'ok');
-      } else {
-        var adv = (r.advice && r.advice[0]) || {};
-        h = '<div class="wz-note" style="margin:0;background:var(--red-soft);border-color:var(--red-line);border-left-color:var(--red);color:var(--red-ink)"><b>✕ ' + esc(r.message || '清空失败') + '：</b>' + esc(r.error || '') +
-            (adv.text && adv.title !== '需要管理员权限' ? '<div style="margin-top:6px">' + esc(adv.title ? adv.title + '：' : '') + esc(adv.text) + '</div>' : '') + '</div>';
-        toast(r.error || r.message || '清空失败', 'err');
-      }
-      if(resEl) resEl.innerHTML = h;
-      loadStatus(false);
-    });
-  });
-}
-
 /* ---------------- 客户端 ---------------- */
 function wzClientMainHTML(html){
   $('#wzClientMain').innerHTML = html;
@@ -3898,7 +3847,14 @@ function wzTestPage(name, btn){
     } else {
       var msg = '测试页没发出去：' + (r.error || r.message || '');
       toast(msg, 'err');
-      if(box) box.innerHTML = '<span style="color:#8A2A19">' + esc(msg) + '</span>';
+      if(box){
+        var eh = '<div style="color:#8A2A19"><b>' + esc(r.message || '测试页没发出去') + '</b>' + (r.error ? '<div style="margin-top:4px">' + esc(r.error) + '</div>' : '');
+        (r.advice || []).forEach(function(a){
+          eh += '<div style="margin-top:6px"><b>' + esc(a.title || '') + '</b>' + (a.text ? '<div>' + esc(a.text) + '</div>' : '') + '</div>';
+        });
+        eh += '</div>';
+        box.innerHTML = eh;
+      }
     }
   });
 }
@@ -3984,12 +3940,8 @@ function wzInit(){
   $('#wzLocalGo').addEventListener('click', wzLocalRun);
   var hfix = $('#wzHomeFixBtn');
   if(hfix) hfix.addEventListener('click', function(){ wzGo('fix'); });
-  var hspool = $('#wzHomeSpoolBtn');
-  if(hspool) hspool.addEventListener('click', function(){ wzSpoolRun(hspool, $('#wzHomeSpoolRes')); });
-  var wspool = $('#wzSpoolGo');
-  if(wspool) wspool.addEventListener('click', function(){ wzSpoolRun(wspool, $('#wzSpoolRes')); });
   var hrec = $('#wzHomeRecoverBtn');
-  if(hrec) hrec.addEventListener('click', function(){ wzRecoverRun(hrec, $('#wzHomeSpoolRes')); });
+  if(hrec) hrec.addEventListener('click', function(){ wzRecoverRun(hrec, $('#wzHomeFoldRes')); });
   var wrec = $('#wzRecoverGo');
   if(wrec) wrec.addEventListener('click', function(){ wzRecoverRun(wrec, $('#wzRecoverRes')); });
   var llink = $('#wzLedgerLink');
