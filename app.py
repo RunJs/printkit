@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.7
+打印急救箱 PrintKit v1.3.0-beta.8
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -23,6 +23,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -41,7 +42,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.7"
+VERSION = "1.3.0-beta.8"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -486,7 +487,30 @@ $isAdmin = $false
 try { $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
 if(-not $isAdmin){ Out-Json @{ ok=$false; code='NEED_ADMIN'; error='需要管理员权限才能清理系统打印缓存（C:\Windows\System32\spool\PRINTERS）。请点「退出程序」后重新双击打开，在 Windows 弹窗里点「是」。'; dir=$dir }; exit 0 }
 if(-not (Test-Path -LiteralPath $dir)){ Out-Json @{ ok=$false; code='NO_DIR'; error="找不到打印缓存文件夹：$dir"; dir=$dir }; exit 0 }
-function Get-SpoolFiles { return @(Get-ChildItem -LiteralPath $dir -Force -File -ErrorAction SilentlyContinue) }
+try { Add-Type -Namespace PkNative -Name Fs -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, int dwFlags);' -ErrorAction SilentlyContinue } catch {}
+function Schedule-Delete([string]$p){
+  $ok = $false
+  try { $ok = [PkNative.Fs]::MoveFileExW($p, $null, 4) } catch {}
+  if($ok){ return $true }
+  try {
+    $rk = 'HKLM://SYSTEM//CurrentControlSet//Control//Session Manager'
+    $cur = @()
+    try { $cur = @((Get-ItemProperty -Path $rk -Name PendingFileRenameOperations -ErrorAction Stop).PendingFileRenameOperations) } catch {}
+    $new = @($cur) + @('\??\' + $p, '')
+    Set-ItemProperty -Path $rk -Name PendingFileRenameOperations -Value ([string[]]$new) -Type MultiString -ErrorAction Stop
+    return $true
+  } catch { return $false }
+}
+$quarantine = Join-Path $env:windir 'System32\spool\PrintKit_leftover'
+function Get-SpoolFiles { return @(Get-ChildItem -LiteralPath $dir -Recurse -Force -File -ErrorAction SilentlyContinue) }
+function Move-ToQuarantine([string]$src){
+  try {
+    if(-not (Test-Path -LiteralPath $quarantine)){ New-Item -ItemType Directory -Path $quarantine -Force -ErrorAction Stop | Out-Null }
+    $dest = Join-Path $quarantine (([IO.Path]::GetFileName($src)) + '.' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+    [IO.File]::Move($src, $dest)
+    return $true
+  } catch { return $false }
+}
 $before = @(Get-SpoolFiles).Count
 $stopErr = ''
 try { Stop-Service -Name Spooler -Force -ErrorAction Stop } catch { $stopErr = $_.Exception.Message }
@@ -511,26 +535,61 @@ if(-not $stopped){
   Out-Json @{ ok=$false; code='STOP_FAILED'; error=$msg; before=$before; status=$stNow; dir=$dir }
   exit 0
 }
-$removed = 0
-$failed = @()
-foreach($f in @(Get-SpoolFiles)){
-  try {
-    try { if(($f.Attributes -band [IO.FileAttributes]::ReadOnly) -or ($f.Attributes -band [IO.FileAttributes]::Hidden) -or ($f.Attributes -band [IO.FileAttributes]::System)){ $f.Attributes = [IO.FileAttributes]::Normal } } catch {}
-    Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
-    $removed = $removed + 1
-  } catch { $failed += @{ name = $f.Name; error = $_.Exception.Message } }
+# 停掉仍占用缓存文件的打印子进程（32 位打印宿主 / 筛选管线 / 隔离宿主）
+foreach($pn in @('splwow64','printfilterpipelinesvc','PrintIsolationHost','PrintDriverHost')){
+  try { Get-Process -Name $pn -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch {} } } catch {}
 }
+Start-Sleep -Milliseconds 350
+$removed = 0
 $aclFixed = 0
-if($failed.Count -gt 0){
-  foreach($it in @($failed)){
-    $fp = Join-Path $dir $it.name
-    try {
-      try { & takeown.exe /F $fp /A 2>$null | Out-Null } catch {}
-      try { & icacls.exe $fp /grant '*S-1-5-32-544:F' 2>$null | Out-Null } catch {}
-      Remove-Item -LiteralPath $fp -Force -ErrorAction Stop
-      $removed = $removed + 1
-      $aclFixed = $aclFixed + 1
-    } catch { }
+$moved = 0
+$scheduled = @()
+$unresolved = @()
+foreach($f in @(Get-SpoolFiles)){
+  $path = $f.FullName
+  $done = $false
+  for($attempt = 0; $attempt -lt 4 -and (-not $done); $attempt++){
+    if(-not (Test-Path -LiteralPath $path)){ $done = $true; $removed = $removed + 1; break }
+    try { [IO.File]::SetAttributes($path, [IO.FileAttributes]::Normal) } catch {}
+    try { [IO.File]::Delete($path); $done = $true; $removed = $removed + 1; break } catch {}
+    if($attempt -eq 0){
+      try { & takeown.exe /F "$path" /A 2>$null | Out-Null } catch {}
+      try { & icacls.exe "$path" /grant '*S-1-5-32-544:F' 2>$null | Out-Null } catch {}
+    }
+    if($attempt -eq 1){
+      if(Move-ToQuarantine $path){ $done = $true; $removed = $removed + 1; $moved = $moved + 1; break }
+    }
+    Start-Sleep -Milliseconds 250
+  }
+}
+# 第二轮：修正整个目录权限后重试
+$still = @(Get-SpoolFiles)
+if($still.Count -gt 0){
+  try { & icacls.exe "$dir" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C 2>$null | Out-Null } catch {}
+  foreach($f in $still){
+    $path = $f.FullName
+    try { [IO.File]::SetAttributes($path, [IO.FileAttributes]::Normal) } catch {}
+    try { [IO.File]::Delete($path); $removed = $removed + 1; $aclFixed = $aclFixed + 1 } catch {
+      if(Move-ToQuarantine $path){ $removed = $removed + 1; $moved = $moved + 1; $aclFixed = $aclFixed + 1 }
+    }
+  }
+}
+# 最后仍留在 PRINTERS 的：排入「下次重启自动删除」，不再报清空失败
+foreach($f in @(Get-SpoolFiles)){
+  $path = $f.FullName
+  $okDelay = Schedule-Delete $path
+  if($okDelay){ $scheduled += $f.Name } else { $unresolved += $f.Name }
+}
+# 清理隔离目录里的残留
+$qKeep = @()
+if(Test-Path -LiteralPath $quarantine){
+  foreach($qf in @(Get-ChildItem -LiteralPath $quarantine -Force -File -ErrorAction SilentlyContinue)){
+    $qDone = $false
+    try { [IO.File]::Delete($qf.FullName); $qDone = $true } catch {}
+    if(-not $qDone){
+      $qDone = Schedule-Delete $qf.FullName
+    }
+    if(-not $qDone){ $qKeep += $qf.Name }
   }
 }
 $startErr = ''
@@ -545,19 +604,19 @@ for($i = 0; $i -lt 25; $i++){
   if($status -eq 'Running'){ break }
   Start-Sleep -Milliseconds 300
 }
-$left = @()
-foreach($f in @(Get-SpoolFiles)){ $left += $f.Name }
-$after = $left.Count
-if($left.Count -eq 0 -and $status -eq 'Running'){
-  Out-Json @{ ok=$true; before=$before; removed=$removed; aclFixed=$aclFixed; after=0; status=$status; dir=$dir }
+$finalNames = @(Get-SpoolFiles | ForEach-Object { $_.Name })
+$after = $finalNames.Count
+$bad = @($finalNames | Where-Object { $scheduled -notcontains $_ })
+if($bad.Count -eq 0 -and $status -eq 'Running'){
+  Out-Json @{ ok=$true; before=$before; removed=$removed; aclFixed=$aclFixed; moved=$moved; scheduled=$scheduled; pendingReboot=$scheduled; after=$after; status=$status; dir=$dir; quarantineKeep=$qKeep.Count }
 }
-elseif($left.Count -gt 0){
-  Out-Json @{ ok=$false; code='LEFT_FILES'; error="还有 $($left.Count) 个文件没能删除（文件夹已保留）。"; before=$before; removed=$removed; aclFixed=$aclFixed; after=$after; left=$left; status=$status; dir=$dir }
+elseif($bad.Count -gt 0){
+  Out-Json @{ ok=$false; code='LEFT_FILES'; error="还有 $($bad.Count) 个文件没能删除（文件夹已保留）。"; before=$before; removed=$removed; aclFixed=$aclFixed; moved=$moved; scheduled=$scheduled; after=$after; left=$bad; status=$status; dir=$dir }
 }
 else {
   $msg = "缓存文件已清空，但打印服务没能重新启动（当前状态：$status）。请到 Windows「服务」里手动启动 Print Spooler。"
   if($startErr){ $msg = $msg + " 系统提示：$startErr" }
-  Out-Json @{ ok=$false; code='SERVICE_FAILED'; error=$msg; before=$before; removed=$removed; aclFixed=$aclFixed; after=$after; status=$status; dir=$dir }
+  Out-Json @{ ok=$false; code='SERVICE_FAILED'; error=$msg; before=$before; removed=$removed; aclFixed=$aclFixed; moved=$moved; scheduled=$scheduled; after=$after; status=$status; dir=$dir }
 }
 """ + CATCH_TAIL
 
@@ -1354,6 +1413,443 @@ def _cups_queues(host, timeout=5.0, enrich=True):
     return {"ok": True, "items": items}
 
 
+# --------------------------------------------------------------------------
+# 最小 IPP 客户端（纯标准库）
+#   Windows 的「清空队列」只清本机 spool，IPP 打印的任务实际停在对方 CUPS 队列里；
+#   这里直接向对方 631 发 IPP：Get-Jobs / Cancel-Job / Purge-Jobs / Resume-Printer。
+#   能不能成功取决于对方 CUPS 策略（默认很多操作只允许本机管理员）；
+#   被拒绝时如实回报，并提示到 UOS 端清空 / 重启，绝不假装清空。
+# --------------------------------------------------------------------------
+_IPP_STATUS = {
+    0x0000: "成功", 0x0001: "成功（部分属性被忽略）",
+    0x0400: "请求有误", 0x0401: "CUPS 拒绝了这个操作（forbidden）",
+    0x0402: "CUPS 要求登录（需要管理员账号）", 0x0403: "没有权限（CUPS 只允许管理员操作）",
+    0x0404: "当前状态不允许该操作", 0x0405: "超时", 0x0406: "找不到这个任务",
+    0x0407: "任务已经被删除", 0x040B: "CUPS 不支持某个属性",
+    0x0500: "CUPS 内部错误", 0x0501: "CUPS 不支持这个操作", 0x0502: "CUPS 服务不可用",
+    0x0503: "IPP 版本不支持", 0x0504: "设备错误", 0x0505: "临时错误",
+    0x0506: "队列现在不接受任务", 0x0507: "CUPS 正忙",
+}
+_IPP_PRINTER_STATE = {3: "Idle（空闲）", 4: "Processing（处理中）", 5: "Stopped（已停止）"}
+_IPP_JOB_STATE = {3: "等待中", 4: "被挂起", 5: "正在处理", 6: "处理停住", 7: "已取消", 8: "已中止", 9: "已完成"}
+_IPP_RID = [1000]
+
+
+def _ipp_attr(tag, name, value, kind="str"):
+    nb = name.encode("utf-8") if name else b""
+    if kind == "int":
+        vb = struct.pack(">i", int(value))
+    elif kind == "bool":
+        vb = b"\x01" if value else b"\x00"
+    else:
+        vb = str(value).encode("utf-8")
+    return struct.pack(">BH", tag, len(nb)) + nb + struct.pack(">H", len(vb)) + vb
+
+
+def _ipp_parse(data):
+    if len(data) < 8:
+        raise ValueError("IPP 响应太短")
+    major, minor, status, rid = struct.unpack(">BBHI", data[:8])
+    pos = 8
+    groups = {}
+    jobs = []
+    cur = None
+    last_name = ""
+    while pos < len(data):
+        tag = data[pos]
+        pos += 1
+        if tag == 0x03:
+            break
+        if tag in (0x01, 0x02, 0x04, 0x05):
+            cur = {0x01: "operation", 0x02: "job", 0x04: "printer", 0x05: "unsupported"}[tag]
+            groups.setdefault(cur, {})
+            if cur == "job":
+                jobs.append({})
+            last_name = ""
+            continue
+        if tag < 0x10:
+            continue
+        if pos + 2 > len(data):
+            break
+        nl = struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2
+        name = data[pos:pos + nl].decode("utf-8", "replace")
+        pos += nl
+        if pos + 2 > len(data):
+            break
+        vl = struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2
+        raw = data[pos:pos + vl]
+        pos += vl
+        if tag in (0x21, 0x23) and len(raw) == 4:
+            val = struct.unpack(">i", raw)[0]
+        elif tag == 0x22 and len(raw) == 1:
+            val = bool(raw[0])
+        else:
+            val = raw.decode("utf-8", "replace")
+        if name:
+            last_name = name
+        target = jobs[-1] if (cur == "job" and jobs) else groups.setdefault(cur or "operation", {})
+        if name:
+            target.setdefault(name, []).append(val)
+        elif last_name:
+            target.setdefault(last_name, []).append(val)
+    return {"version": (major, minor), "status": status, "requestId": rid, "groups": groups, "jobs": jobs}
+
+
+def _ipp_first(attrs, key, default=None):
+    vals = attrs.get(key) if isinstance(attrs, dict) else None
+    if isinstance(vals, list) and vals:
+        return vals[0]
+    return default
+
+
+def _ipp_int(attrs, key, default=0):
+    try:
+        return int(_ipp_first(attrs, key, default))
+    except Exception:
+        return default
+
+
+def _ipp_call(host, queue, op, extra=None, timeout=7.0, port=631, uri=None, user="PrintKit"):
+    """发一个 IPP 请求（POST application/ipp）。返回 ok/http/status/statusText/auth/net/groups/jobs。"""
+    _IPP_RID[0] = (_IPP_RID[0] + 1) % 2000000000
+    q = urllib.parse.quote(queue or "", safe="")
+    target = uri or ("ipp://%s:%d/printers/%s" % (host, int(port), q))
+    path = "/printers/" + q if queue else "/"
+    body = struct.pack(">BBHI", 2, 0, op, _IPP_RID[0])
+    body += b"\x01"  # operation-attributes-tag：属性组必须以这个分隔符开头，缺了 CUPS 会说“缺少必要的属性”
+    body += _ipp_attr(0x47, "attributes-charset", "utf-8")       # charset
+    body += _ipp_attr(0x48, "attributes-natural-language", "en")  # naturalLanguage
+    if queue:
+        body += _ipp_attr(0x45, "printer-uri", target)             # uri
+    body += _ipp_attr(0x42, "requesting-user-name", user)          # name
+    for tag, name, value, kind in (extra or []):
+        body += _ipp_attr(tag, name, value, kind)
+    body += b"\x03"
+    url = "http://%s:%d%s" % (host, int(port), path)
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/ipp", "Accept": "application/ipp",
+        "User-Agent": "PrintKit/" + VERSION})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    http = 0
+    raw = b""
+    try:
+        resp = opener.open(req, timeout=timeout)
+        http = int(getattr(resp, "status", None) or 0)
+        raw = resp.read(1500000)
+        try:
+            resp.close()
+        except Exception:
+            pass
+    except urllib.error.HTTPError as exc:
+        http = int(exc.code or 0)
+        if http in (401, 403):
+            return {"ok": False, "http": http, "status": 0x0403, "auth": True,
+                    "statusText": "CUPS 需要管理员登录，拒绝匿名操作（HTTP %d）" % http}
+        if http == 426:
+            # CUPS 2.x 对暂停/恢复/清空等管理操作要求加密+登录，明文 HTTP 直接回 426
+            return {"ok": False, "http": http, "status": 0x0403, "auth": True,
+                    "statusText": "UOS 的 CUPS 要求管理员登录才能恢复/清空队列（HTTP 426）"}
+        try:
+            raw = exc.read(200000)
+        except Exception:
+            raw = b""
+    except Exception as exc:
+        return {"ok": False, "http": 0, "net": True, "error": str(exc) or "连接失败"}
+    if raw and len(raw) >= 8 and raw[0] == 2 and raw[1] <= 2:
+        try:
+            parsed = _ipp_parse(raw)
+        except Exception as exc:
+            return {"ok": False, "http": http, "error": "CUPS 返回的数据看不懂：%s" % exc}
+        code = int(parsed["status"])
+        txt = _IPP_STATUS.get(code, "CUPS 返回错误码 0x%04X" % code)
+        return {"ok": code in (0x0000, 0x0001), "http": http, "status": code, "statusText": txt,
+                "auth": code in (0x0401, 0x0402, 0x0403), "groups": parsed["groups"],
+                "jobs": [j for j in parsed["jobs"] if j]}
+    if http in (401, 403):
+        return {"ok": False, "http": http, "auth": True, "statusText": "CUPS 需要管理员登录，拒绝匿名操作（HTTP %d）" % http}
+    if http == 426:
+        return {"ok": False, "http": http, "auth": True, "statusText": "UOS 的 CUPS 要求管理员登录才能恢复/清空队列（HTTP 426）"}
+    if http == 200 and not raw:
+        return {"ok": False, "http": http, "error": "CUPS 返回了空响应"}
+    return {"ok": False, "http": http, "statusText": "CUPS 返回 HTTP %s（不是 IPP 响应）" % (http or "无")}
+
+
+def _ipp_printer_status(host, queue, port=631):
+    r = _ipp_call(host, queue, 0x000B, timeout=5.0, port=port)  # Get-Printer-Attributes
+    if not r.get("ok"):
+        return r
+    a = (r.get("groups") or {}).get("printer") or {}
+    state = _ipp_int(a, "printer-state", 0)
+    reasons = [str(x) for x in (a.get("printer-state-reasons") or [])]
+    accepting = _ipp_first(a, "printer-is-accepting-jobs", True)
+    r.update({"state": state, "stateText": _IPP_PRINTER_STATE.get(state, "未知(%s)" % state),
+              "reasons": reasons, "accepting": bool(accepting)})
+    return r
+
+
+def _ipp_jobs(host, queue, port=631):
+    r = _ipp_call(host, queue, 0x000A, timeout=5.0, port=port)  # Get-Jobs（未完成任务）
+    if not r.get("ok"):
+        return r
+    out = []
+    for j in r.get("jobs") or []:
+        js = _ipp_int(j, "job-state", 0)
+        out.append({
+            "id": _ipp_int(j, "job-id", 0), "state": js,
+            "stateText": _IPP_JOB_STATE.get(js, "状态 %s" % js),
+            "name": str(_ipp_first(j, "job-name", "") or ""),
+            "user": str(_ipp_first(j, "job-originating-user-name", "") or ""),
+            "reasons": [str(x) for x in (j.get("job-state-reasons") or [])],
+        })
+    r["jobs"] = out
+    return r
+
+
+def _ipp_resume(host, queue, port=631):
+    """恢复被暂停的队列：Resume-Printer（0x0011）；不支持再试 Enable-Printer（0x0022）。"""
+    r = _ipp_call(host, queue, 0x0011, timeout=6.0, port=port)
+    if r.get("ok"):
+        return r
+    if r.get("status") == 0x0501 or (not r.get("auth") and not r.get("net")):
+        r2 = _ipp_call(host, queue, 0x0022, timeout=6.0, port=port)
+        if r2.get("ok") or r2.get("auth"):
+            return r2
+    return r
+
+
+def _local_ipp_targets():
+    """本机打印机里端口指向 http://IP:631/printers/<队列> 的（Windows 通过 IPP 连的 UOS/Linux 共享打印机）。"""
+    local, _d = _local_printers_snapshot()
+    out = []
+    seen = set()
+    for p in local or []:
+        port = _s(p.get("port"))
+        m = re.match(r"^https?://([^/:]+)(?::(\d+))?/printers/([^/?#]+)", port, re.I)
+        if not m:
+            continue
+        host = m.group(1)
+        pnum = int(m.group(2) or 631)
+        queue = urllib.parse.unquote(m.group(3))
+        key = (host, pnum, queue)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"printer": _s(p.get("name")), "host": host, "port": pnum, "queue": queue,
+                    "url": "http://%s:%d/printers/%s" % (host, pnum, queue)})
+    return out
+
+
+def _ipp_purge_one(t):
+    """尝试清空对方 CUPS 队列里的未完成任务，并复查结果。"""
+    host, port, queue = t["host"], int(t.get("port") or 631), t["queue"]
+    item = {"printer": t.get("printer"), "host": host, "queue": queue, "ok": False, "auth": False,
+            "before": 0, "cleared": 0, "left": 0, "text": ""}
+    opened, _ms = tcp_open(host, port, 1.0)
+    if not opened:
+        item["text"] = "连不上 %s:%d（对方可能关机、休眠，或不在同一网络）" % (host, port)
+        item["offline"] = True
+        return item
+    r = _ipp_jobs(host, queue, port=port)
+    if not r.get("ok"):
+        item["auth"] = bool(r.get("auth"))
+        item["text"] = r.get("statusText") or r.get("error") or "读取远程队列失败"
+        return item
+    jobs = r.get("jobs") or []
+    item["before"] = len(jobs)
+    if not jobs:
+        item.update({"ok": True, "text": "对方队列里没有未完成任务"})
+        return item
+    last_err = None
+    pr = _ipp_call(host, queue, 0x0012, timeout=6.0, port=port)  # Purge-Jobs
+    if pr.get("ok"):
+        item["cleared"] = len(jobs)
+    else:
+        last_err = pr
+        for j in jobs:
+            jid = int(j.get("id") or 0)
+            if not jid:
+                continue
+            user = _s(j.get("user")) or "PrintKit"
+            cr = _ipp_call(host, queue, 0x0008, timeout=6.0, port=port,
+                           extra=[(0x21, "job-id", jid, "int")], user=user)  # Cancel-Job
+            if cr.get("ok"):
+                item["cleared"] += 1
+            else:
+                last_err = cr
+    r2 = _ipp_jobs(host, queue, port=port)
+    left = len(r2.get("jobs") or []) if r2.get("ok") else max(0, len(jobs) - item["cleared"])
+    item["left"] = left
+    if left == 0:
+        item["ok"] = True
+        item["text"] = "已清空对方队列里的 %d 个任务" % item["before"]
+    else:
+        item["auth"] = bool(last_err and last_err.get("auth")) if isinstance(last_err, dict) else False
+        why = (last_err.get("statusText") if isinstance(last_err, dict) else "") or "CUPS 不允许匿名清空"
+        item["text"] = "对方队列里还有 %d 个任务，没能清掉（%s）" % (left, why)
+    return item
+
+
+def _ipp_recover_one(t):
+    """补纸 / 卡纸后尝试恢复对方队列：恢复暂停的队列、释放挂起任务、重起停住的任务，再复查。"""
+    host, port, queue = t["host"], int(t.get("port") or 631), t["queue"]
+    it = {"printer": t.get("printer"), "host": host, "queue": queue, "ok": False, "needLinux": False,
+          "auth": False, "stateText": "", "jobsBefore": 0, "jobsAfter": 0, "actions": [], "text": ""}
+    opened, _ms = tcp_open(host, port, 1.2)
+    if not opened:
+        it["text"] = "连不上 %s:%d（对方可能关机 / 休眠，请先确认统信 UOS 开着）" % (host, port)
+        it["needLinux"] = True
+        return it
+    st = _ipp_printer_status(host, queue, port=port)
+    if not st.get("ok"):
+        if st.get("auth"):
+            it["auth"] = True
+            it["text"] = "对方 CUPS 不允许匿名查看/恢复队列"
+        else:
+            it["text"] = "读取对方队列状态失败：%s" % (st.get("statusText") or st.get("error") or "无响应")
+        it["needLinux"] = True
+        return it
+    jr = _ipp_jobs(host, queue, port=port)
+    jobs = (jr.get("jobs") or []) if jr.get("ok") else []
+    it["stateText"] = st.get("stateText") or ""
+    it["jobsBefore"] = len(jobs)
+    state = int(st.get("state") or 0)
+    reasons = " ".join(str(x) for x in (st.get("reasons") or [])).lower()
+    if state == 5 or "paused" in reasons or st.get("accepting") is False:
+        rr = _ipp_resume(host, queue, port=port)
+        if rr.get("ok"):
+            it["actions"].append("已发送「恢复队列」指令")
+        else:
+            msg = rr.get("statusText") or rr.get("error") or "失败"
+            it["actions"].append("恢复队列被 CUPS 拒绝：%s" % msg)
+            it["auth"] = it["auth"] or bool(rr.get("auth"))
+    for j in jobs:
+        jid = int(j.get("id") or 0)
+        js = int(j.get("state") or 0)
+        if not jid:
+            continue
+        if js == 4:  # pending-held → Release-Job（0x000D）
+            rj = _ipp_call(host, queue, 0x000D, timeout=6.0, port=port, extra=[(0x21, "job-id", jid, "int")])
+            if rj.get("ok"):
+                it["actions"].append("已释放被挂起的任务 #%d" % jid)
+            else:
+                it["auth"] = it["auth"] or bool(rj.get("auth"))
+        elif js == 6:  # processing-stopped → Restart-Job（0x000E）
+            rj = _ipp_call(host, queue, 0x000E, timeout=6.0, port=port, extra=[(0x21, "job-id", jid, "int")])
+            if rj.get("ok"):
+                it["actions"].append("已重新启动停住的任务 #%d" % jid)
+            else:
+                it["auth"] = it["auth"] or bool(rj.get("auth"))
+    time.sleep(0.6)
+    st2 = _ipp_printer_status(host, queue, port=port)
+    jr2 = _ipp_jobs(host, queue, port=port)
+    jobs2 = (jr2.get("jobs") or []) if jr2.get("ok") else jobs
+    it["jobsAfter"] = len(jobs2)
+    if st2.get("ok"):
+        it["stateText"] = st2.get("stateText") or it["stateText"]
+    state2 = int(st2.get("state") or state) if st2.get("ok") else state
+    if it["jobsAfter"] == 0 and state2 != 5:
+        it["ok"] = True
+        it["text"] = "对方队列一切正常，没有积压任务；重新打印一页试试。"
+    elif state2 != 5 and it["jobsAfter"] > 0:
+        it["text"] = ("对方队列里还有 %d 个任务（%s）。已尝试恢复；若 1 分钟内仍不出纸，说明卡在统信 UOS 的驱动上（如 Canon CAPT），请重启统信 UOS。" % (it["jobsAfter"], it["stateText"] or "未知"))
+        it["needLinux"] = True
+    else:
+        it["needLinux"] = True
+        it["text"] = "对方队列仍未恢复（%s，剩余 %d 个任务）。Windows 无法重启对方打印服务，请重启统信 UOS。" % (it["stateText"] or "未知", it["jobsAfter"])
+    return it
+
+
+def _attach_remote_purge(res):
+    """在本机清空队列成功之后，顺带把本机 IPP 打印机对应的对方 CUPS 队列也清一遍，并如实报告。"""
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    try:
+        targets = _local_ipp_targets()
+    except Exception:
+        targets = []
+    if not targets:
+        return res
+    remote = [_ipp_purge_one(t) for t in targets]
+    lines = list(res.get("lines") or [])
+    lines.append("对方电脑（Linux / 统信 UOS）上的队列：")
+    all_ok = True
+    for x in remote:
+        if x.get("ok"):
+            lines.append("  ✓ %s（%s）：%s" % (x.get("queue"), x.get("host"), x.get("text")))
+        else:
+            all_ok = False
+            lines.append("  ✕ %s（%s）：%s" % (x.get("queue"), x.get("host"), x.get("text")))
+    res["lines"] = lines
+    res["data"] = dict(res.get("data") or {}, remote=remote, remoteOk=all_ok)
+    advice = list(res.get("advice") or [])
+    if all_ok:
+        res["message"] = (res.get("message") or "") + "；对方电脑上的队列也已清空"
+    else:
+        res["message"] = (res.get("message") or "") + "；但对方电脑（统信 UOS）上的队列没清干净"
+        advice.append({
+            "level": "warn", "title": "对方电脑（统信 UOS）队列还没清掉",
+            "text": "Windows 这边已经清空；任务还留在 UOS 的 CUPS 队列里，而 UOS 的 CUPS 默认只允许本机管理员清队列，Windows 匿名请求会被拒绝。请到 UOS 上处理：直接重启统信 UOS 电脑最省事（重启后积压任务会继续打印），或在 UOS 终端执行 cancel -a -x 清空。",
+            "steps": [
+                {"text": "最省事：重启统信 UOS 电脑——重启后旧任务会继续打印，打完即彻底恢复。"},
+                {"text": "会用 UOS 终端的话：先 lpstat -o 看还有哪些任务，再执行 cancel -a -x（权限不够就加 sudo）。"},
+                {"text": "清完后回到 Windows 重新打一页测试页；不要再反复删装 Windows 上的打印机。"}
+            ]})
+        if any(x.get("auth") for x in remote):
+            advice.append({"level": "info", "title": "为什么远程清不掉",
+                           "text": "UOS 的 CUPS 默认只允许本机管理员（lpadmin / @SYSTEM）取消或清空任务；Windows 这边没有 UOS 账号密码，被拒绝是正常的，不是程序出错。"})
+    res["advice"] = advice
+    try:
+        log_info("远程队列清理：%s" % "；".join(["%s/%s %s" % (x.get("host"), x.get("queue"), x.get("text")) for x in remote]))
+    except Exception:
+        pass
+    return res
+
+
+def api_ipp_recover(a):
+    """补纸 / 卡纸后一键尝试恢复共享（IPP）打印机；不能恢复时明确提示重启统信 UOS。"""
+    targets = _local_ipp_targets()
+    if not targets:
+        return {"ok": False, "message": "本机没有连到 Linux / 统信 UOS 共享的打印机",
+                "error": "没有找到端口为 http://…:631/printers/… 的打印机。",
+                "advice": [{"level": "info", "title": "先确认打印机是怎么连的",
+                            "text": "打印机直接插在本机或走 9100 / SMB 共享：用上面的「一键修复：清空队列 + 重启打印服务」。打印机在另一台统信 UOS 上共享：先到「连其他电脑的打印机」把它连上，再回来点这个按钮。"}]}
+    items = []
+    for t in targets:
+        it = _ipp_recover_one(t)
+        items.append(it)
+        try:
+            log_info("共享打印恢复 %s/%s：%s" % (it["host"], it["queue"], it["text"]))
+        except Exception:
+            pass
+    need = any(x.get("needLinux") for x in items)
+    lines = []
+    for x in items:
+        lines.append("%s %s / %s：%s" % ("✓" if x.get("ok") else "!", x.get("host"), x.get("queue"), x.get("text")))
+        for act in x.get("actions") or []:
+            lines.append("   · " + act)
+    advice = []
+    if not need and all(x.get("ok") for x in items):
+        message = "共享打印机检查完成：队列状态已恢复正常"
+        advice.append({"level": "info", "title": "如果现在还是不出纸",
+                       "text": "请重启统信 UOS 电脑。你这次遇到的「缺纸后补纸仍不打印」，实测只有重启 UOS 才彻底恢复；重启后原来积压的任务会继续打印，打完就正常了。"})
+    else:
+        message = "Windows 端能做的已经做完，但共享打印机还卡着：请重启统信 UOS"
+        advice.append({"level": "warn", "title": "请重启统信 UOS（实测有效）",
+                       "text": "补纸后任务卡住，是对方 Linux 的打印服务或驱动（如 Canon CAPT）卡死了，Windows 端无法重启它；删掉重装 Windows 打印机、清 Windows 队列都没用。请直接重启统信 UOS 电脑——重启后积压的任务会继续打印，打完即彻底恢复。",
+                       "steps": [
+                           {"text": "重启统信 UOS 电脑（最可靠）。"},
+                           {"text": "若方便进 UOS 终端，也可先试：sudo systemctl restart cups；Canon CAPT 驱动再试 sudo service ccpd restart（服务名可用 systemctl list-units | grep -i ccp 确认）。"},
+                           {"text": "等积压任务全部打完后，回 Windows 重新打一页测试页确认。"}
+                       ]})
+        if any(x.get("auth") for x in items):
+            advice.append({"level": "info", "title": "为什么不能远程恢复",
+                           "text": "统信 UOS 的 CUPS 默认只允许本机管理员（lpadmin / @SYSTEM）暂停、恢复或清空队列；Windows 这边没有 UOS 的账号密码，CUPS 会拒绝。这是正常的安全机制，不是程序出错。"})
+    return {"ok": True, "message": message, "lines": lines, "advice": advice,
+            "data": {"items": items, "needLinux": need}}
+
+
 def _pick_ipp_driver(model, queue, driver_items):
     """选 Windows 端驱动：型号对得上就用本机厂商驱动；否则用系统自带 IPP 通用驱动。"""
     names = [str(d.get("name") or "") for d in _filter_real_drivers(driver_items)]
@@ -1728,11 +2224,16 @@ def _spool_clear_advice(res):
 def _spool_clear_respond(res):
     if res.get("ok"):
         removed = int(res.get("removed") or 0)
+        pending = [str(x) for x in (res.get("pendingReboot") or [])]
         lines = ["停止打印服务（Print Spooler）",
-                 ("清空文件夹：删除 %d 个文件（文件夹保留）" % removed) if removed else "清空文件夹：里面本来就没有文件（文件夹保留）",
+                 ("清空缓存文件夹：删除 %d 个文件（文件夹保留）" % removed) if removed else "清空缓存文件夹：里面没有可删的文件（文件夹保留）",
                  "重新启动打印服务：%s" % (res.get("status") or "Running")]
         if res.get("aclFixed"):
             lines.insert(2, "其中 %d 个文件权限异常，已用管理员权限修正后删除" % int(res.get("aclFixed") or 0))
+        if res.get("moved"):
+            lines.insert(2, "其中 %d 个文件被系统占用，已移到隔离目录并清除" % int(res.get("moved") or 0))
+        if pending:
+            lines.insert(2, "有 %d 个残留文件被系统占用，已排入「下次重启自动删除」：%s" % (len(pending), "、".join(pending[:6])))
         lines.append("文件夹：%s（已保留）" % (res.get("dir") or ""))
         if removed:
             ledger_add("queue", "清空打印缓存文件夹（PRINTERS）", "删除 %d 个残留文件，保留文件夹，重启打印服务" % removed,
@@ -1740,8 +2241,10 @@ def _spool_clear_respond(res):
             log_ok("清空打印缓存文件夹：删除 %d 个文件，服务 %s" % (removed, res.get("status")))
             msg = "已清空打印缓存文件夹：删除 %d 个文件（文件夹保留），打印服务已重新启动" % removed
         else:
-            log_info("清空打印缓存文件夹：原本就是空的，服务 %s" % res.get("status"))
-            msg = "打印缓存文件夹本来就是空的（文件夹保留），打印服务运行正常"
+            log_info("清空打印缓存文件夹：没有可删文件，服务 %s" % res.get("status"))
+            msg = "打印缓存文件夹里没有可删的文件（文件夹保留），打印服务运行正常"
+        if pending:
+            msg += "；另有 %d 个被占用的残留已排入重启后自动清理" % len(pending)
         return {"ok": True, "message": msg, "lines": lines, "data": res}
     err = res.get("error") or "未知错误"
     log_err("清空打印缓存文件夹失败：%s" % err)
@@ -1749,22 +2252,25 @@ def _spool_clear_respond(res):
 
 
 def api_clear_queue(a):
-    """清空队列 + 重启打印服务（与清空 PRINTERS 是同一套动作，文案按场景区分；删除失败会如实报错）。"""
+    """真·清空队列：先清本机（停服务 → 删 PRINTERS 全部文件 → 重启），再尝试清对方 UOS/CUPS 队列并如实报告。"""
     r = _spool_clear_respond(_spool_clear_run())
     if r.get("ok"):
         msg = r.get("message") or ""
         if msg.startswith("已清空打印缓存文件夹"):
-            r["message"] = msg.replace("已清空打印缓存文件夹", "打印队列已清空", 1)
-        elif "本来就是空的" in msg:
-            r["message"] = "队列里没有卡住的任务（PRINTERS 文件夹已检查），打印服务运行正常"
+            r["message"] = msg.replace("已清空打印缓存文件夹", "本机打印队列已清空", 1)
+        elif "本来就是空的" in msg or "没有可删的文件" in msg:
+            r["message"] = "本机队列里没有卡住的任务（PRINTERS 已检查），打印服务运行正常"
+            if "排入重启后自动清理" in msg:
+                r["message"] += "；另有被占用残留已排入重启后自动清理"
+        r = _attach_remote_purge(r)
     elif r.get("message") == "清空打印缓存文件夹失败":
         r["message"] = "清空队列失败"
     return r
 
 
 def api_clear_spool(a):
-    """一键清空 C:\\Windows\\System32\\spool\\PRINTERS 全部文件（文件夹保留）。"""
-    return _spool_clear_respond(_spool_clear_run())
+    """一键清空 C:\\Windows\\System32\\spool\\PRINTERS 全部文件（文件夹保留）；若有 IPP 共享队列一并尝试清对方队列。"""
+    return _attach_remote_purge(_spool_clear_respond(_spool_clear_run()))
 
 
 def api_create_port(a):
@@ -3263,6 +3769,7 @@ ACTIONS = {
     "add_share_printer": api_add_share_printer,
     "ipp_discover": api_ipp_discover,
     "ipp_add": api_ipp_add,
+    "ipp_recover": api_ipp_recover,
     "set_credential": api_set_credential,
     "host_compat": api_host_compat,
     "enable_lpd": api_enable_lpd,

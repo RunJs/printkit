@@ -6,6 +6,48 @@
 
 ---
 
+## v1.3.0-beta.8 — 2026-12-31
+
+**主题：两次现场实测整改——统信 UOS 共享打印机「缺纸/补纸后仍不出纸」的一键尝试恢复与「请重启 UOS」明确提示；清队列/清缓存真正覆盖 UOS 端并如实报告；Windows 清空队列更彻底、不再轻易报「仅清除部分、有残余」。**
+
+### 起因（2026-12-29 两次实测，原文见 `docs/迭代任务书_v1.3.0-beta.8.md`）
+
+1. 本机通过 IPP 连统信 UOS 的 Canon 共享打印机，打印途中缺纸；补纸后任务不继续。Windows 端试了重开打印机、用本程序清空队列、删了重加打印机，UOS 打印管理器取消任务还报错；最后**重启 UOS 电脑**，积压任务全部打印完才恢复。
+2. 另一台 Win10 有 10 个打印队列，点清队列提示两个删除失败 / 有残余（「清空失败（仅清除部分，有残余）」）。
+
+### 根因
+
+- Windows 走 IPP 打印时，任务实际停在 UOS 的 CUPS 队列和驱动（Canon CAPT）里；缺纸后是 UOS 端服务/驱动卡死。旧版「清空队列」只清本机 `PRINTERS`，对 UOS 队列毫无作用，却提示「已清空」——这就是「虚假的清空」。
+- CUPS 的恢复/清空任务默认只允许本机管理员（lpadmin / @SYSTEM），Windows 匿名请求会被拒绝；Windows 也无法通过 SMB/RPC/SSH 操作 UOS（445 关闭、无账号）。
+- 旧 `CLEAR_SPOOL_PS` 只删 `PRINTERS` 顶层文件（不含子目录），未结束仍占用文件的打印子进程，失败一次就报残余。
+
+### 本轮改动
+
+1. **最小 IPP 客户端（纯标准库）**：`_ipp_attr` / `_ipp_parse` / `_ipp_call` / `_ipp_printer_status` / `_ipp_jobs` / `_ipp_resume`；支持 Get-Printer-Attributes（0x000B）、Get-Jobs（0x000A）、Cancel-Job（0x0008）、Release-Job（0x000D）、Restart-Job（0x000E）、Resume-Printer（0x0011）、Enable-Printer（0x0022）、Purge-Jobs（0x0012）；`auth` 标记 CUPS 拒绝匿名操作。
+2. **`api_ipp_recover` + 一键尝试恢复共享打印**
+   - `_local_ipp_targets()` 从本机打印机端口识别 `http://IP:631/printers/<队列>`；`_ipp_recover_one()`：队列暂停/停止 → Resume-Printer（不支持再试 Enable-Printer）；pending-held 任务 → Release-Job；processing-stopped 任务 → Restart-Job；延时后复查状态与任务数。
+   - 恢复不了 / 仍有任务 / CUPS 拒绝：返回 `data.needLinux=true` 与醒目建议「请重启统信 UOS（实测有效）」，附 UOS 终端可选命令（`sudo systemctl restart cups`；Canon CAPT 再试 `sudo service ccpd restart`）。
+   - 简易修复页新增卡片「补纸 / 卡纸后还是不出纸？」+ 按钮；首页折叠区新增「补纸后仍不出纸？一键恢复共享打印」；`LOGGED` 增加 `ipp_recover`。
+3. **真·清空所有队列（含 UOS 端）**
+   - `_ipp_purge_one()`：Get-Jobs → Purge-Jobs（失败回退逐个 Cancel-Job，`requesting-user-name` 取任务原用户）→ 再查确认；返回 before/cleared/left/auth/text。
+   - `_attach_remote_purge()`：`clear_queue` / `clear_spool` 本机成功后自动清本机 IPP 打印机对应的 UOS 队列；`lines` 分行显示本机与对方结果；`data.remote` / `data.remoteOk`；对方没清掉时消息改为「本机已清空；但对方电脑（统信 UOS）上的队列没清干净」并附「重启 UOS / `cancel -a -x`」建议与「为什么远程清不掉」说明。
+   - 简易修复页「一键修复」与 PRINTERS 按钮按 `remoteOk` 用绿色/琥珀色区分，不再绿色「修好了」掩盖远程失败。
+4. **`CLEAR_SPOOL_PS` 彻底重写**
+   - `PRINTERS` 递归删除全部文件（含子目录；隐藏/只读/系统文件先清属性；文件夹保留）；停 Spooler 后结束 `splwow64` / `printfilterpipelinesvc` / `PrintIsolationHost` / `PrintDriverHost`；每文件最多 4 轮（删除 → takeown/icacls → 移到 `spool\PrintKit_leftover` → 再删）；再对目录整体修一次权限重试。
+   - 仍被占用：`Schedule-Delete` 先 `MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT)`，失败写注册表 `PendingFileRenameOperations`（Session Manager 下次开机删除）；返回 `pendingReboot` / `scheduled`，`_spool_clear_respond` 文案写明「已排入重启后自动清理」，ok 条件改为「没有无法处理的文件且 Spooler Running」，不再报「清空失败（仅清除部分，有残余）」。
+5. **文档与错误速查**：新增第 24 条「缺纸 / 补纸后仍不出纸，任务卡在统信 UOS 共享打印机里」（错误速查支持 `wizardFix` 按钮直达简易修复页）；README、PRD §23、开发手册 D29 / 踩坑 24 同步；新增 `docs/迭代任务书_v1.3.0-beta.8.md`。
+
+### 验证情况
+
+- 假 CUPS IPP 服务 9 个场景全过：状态/任务解析（printer-state=5、paused、accepting=false、2 个任务）；恢复成功发出 Resume-Printer；恢复被拒（0x0403）→ `needLinux=true` 且文本含「重启统信 UOS」；Purge 成功；Purge 被拒 → 逐个 Cancel-Job 成功（请求序列 0x0A, 0x12, 0x08, 0x08, 0x0A）；全部被拒 → `ok=false, auth=true, left=2` 且如实报告；无任务；Get-Jobs 被拒（0x0402）；本机 IPP 目标识别（含 URL 解码）。
+- `clear_queue` / `clear_spool` / `ipp_recover` 组合流程 5 个场景全过（远程清空成功、远程拒绝→琥珀提示+重启建议、恢复被拒→顶层建议含「请重启统信 UOS」与「为什么不能远程恢复」、无远程目标时原行为不变、pendingReboot 文案）。
+- 临时目录模拟递归删除：4 个文件（含隐藏/只读/子目录）全部删除、`sub` 子目录保留。
+- `python tools/selfcheck.py` 12/12（含 24 段内嵌脚本语法解析、内嵌界面与模板/图标一致）。
+- 真实 UOS（CUPS/2.3 IPP/2.1）在线复测：首次请求报 0x0400「缺少必要的属性」，定位为 IPP 请求体漏了 `0x01` operation-attributes-tag 分组符，补上后 Get-Printer-Attributes / Get-Jobs 成功（读到 Idle、accepting、reasons=none、0 任务）；对 Resume-Printer / Enable-Printer / Purge-Jobs 明文 HTTP 返回 HTTP 426（要求管理员登录），HTTPS 返回 401 Basic 认证——确认默认 UOS 拒绝匿名管理操作，`_ipp_call` 把 426 映射为 `auth` 并给出明确中文说明。真实缺纸卡住场景未复现（复测时队列空闲）。
+- 未实测：管理员身份下真实删除 `PRINTERS` 仍需在用户机器上实跑；缺纸卡住时 UOS 队列的真实状态（Stopped/held）与恢复效果待现场验证；真实 Win11 / USB 打印机同前。
+
+---
+
 ## v1.3.0-beta.7 — 2026-12-29
 
 **主题：上线 GitHub 前收口——修掉「界面文件缺失」白屏、避免旧版本窗口残留、彻底统一「简易模式」文案。**
