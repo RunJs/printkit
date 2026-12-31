@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.17
+打印急救箱 PrintKit v1.3.0-beta.18
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -43,7 +43,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.17"
+VERSION = "1.3.0-beta.18"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -3690,20 +3690,18 @@ def _build_device_metadata_package(p, dev, icon):
         raise ValueError("这台打印机没有可用的硬件 ID")
     esc = lambda s: html_lib.escape(str(s), quote=False)
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    pkg_info = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<PackageInfo xmlns="http://schemas.microsoft.com/windows/DeviceMetadata/PackageInfo/2007/11/" '
-                'xmlns:v2="http://schemas.microsoft.com/windows/2010/08/DeviceMetadata/PackageInfov2">\n'
+    pkg_info = ('<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n'
+                '<PackageInfo xmlns="http://schemas.microsoft.com/windows/DeviceMetadata/PackageInfo/2007/11/">\n'
                 '  <MetadataKey>\n    <HardwareIDList>\n' +
                 "".join('      <HardwareID>%s</HardwareID>\n' % esc(h) for h in hlist) +
                 '    </HardwareIDList>\n'
                 '    <Locale default="true">%s</Locale>\n'
                 '    <LastModifiedDate>%s</LastModifiedDate>\n'
-                '    <v2:MultipleLocale>false</v2:MultipleLocale>\n'
                 '  </MetadataKey>\n'
                 '  <PackageStructure>\n'
                 '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/PackageInfo/2007/11/">PackageInfo.xml</Metadata>\n'
-                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/DeviceInfo/2007/11/">DeviceInformation\\DeviceInfo.xml</Metadata>\n'
-                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/WindowsInfo/2007/11/">WindowsInformation\\WindowsInfo.xml</Metadata>\n'
+                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/DeviceInfo/2007/11/">DeviceInformation</Metadata>\n'
+                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/WindowsInfo/2007/11/">WindowsInformation</Metadata>\n'
                 '  </PackageStructure>\n'
                 '</PackageInfo>\n' % (esc(locale), now))
     dev_info = ('<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n'

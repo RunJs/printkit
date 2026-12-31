@@ -6,6 +6,32 @@
 
 ---
 
+## v1.3.0-beta.18 — 2026-12-31
+
+**主题：设备元数据包按系统自带真实包对齐（`PackageStructure` 指向 `DeviceInformation` / `WindowsInformation` 目录），并记录真机实测结果。**
+
+### 本轮改动
+
+1. 解包对照系统自带的真实元数据包（`DeviceMetadataStore\en-US\63921eef-…devicemetadata-ms`，Brother 打印机包，以及另一份 Microsoft 包）后修正 `_build_device_metadata_package`：
+   - `PackageStructure` 的 DeviceInfo / WindowsInfo 条目值改为目录名 `DeviceInformation` / `WindowsInformation`（beta.17 写的是文件路径，虽能被系统接受，但与系统包写法不一致）；
+   - 去掉 `xmlns:v2` 与 `<v2:MultipleLocale>`（系统真实包没有该元素，schema 里也是可选）；
+   - XML 声明改为 `<?xml version="1.0" encoding="utf-8" standalone="yes"?>`。
+2. 其余同 beta.17（专业模式 → 总览体检 → 打印机表「厂商图标」列 → 换上厂商图标；系统通用驱动/找不到厂商图标明说不动；台账 `device_metadata` 可还原）。
+3. 版本号三处升至 `1.3.0-beta.18`；文档同步（README / 产品需求 / 开发手册 D38）。
+
+### 实测记录（beta.17 打包版，用户本机管理员权限实测）
+
+- 20:51:47 安装成功：`C:\ProgramData\Microsoft\Windows\DeviceMetadataStore\zh-CN\f585d45a-….devicemetadata-ms`（6419 字节），台账 id=17 `device_metadata`。
+- 20:52:07 Windows DMRC 自动解析并生成缓存：`C:\ProgramData\Microsoft\Windows\DeviceMetadataCache\dmrccache\zh-cn\f585d45a-…\DeviceInformation\DeviceInfo.ico`（4286 字节，与厂商图标一致）+ `DeviceInfo.xml`、`PackageInfo.xml`、`WindowsInfo.xml` → 说明**本地未签名元数据包在本机 Win10 22H2 被系统接受**（无需 test signing）。
+- beta.18 只调整包结构与版本号，功能与 beta.17 相同；因 beta.17 exe 正在运行被占用，beta.18 另起文件名打包。
+
+### 验证
+
+- beta.18 生成的包用 `expand.exe` 解包核对：`PackageStructure` 值为 `DeviceInformation` / `WindowsInformation`，全部 XML 可解析。
+- 冻结测试版 exe：页面 200；`apply_printer_icon` 对已装打印机的提示为「这台打印机已经装过厂商图标了」；`selfcheck` 12/12。
+
+---
+
 ## v1.3.0-beta.17 — 2026-12-31
 
 **主题：让控制面板「设备和打印机」显示厂商图标——从厂商驱动/软件里取图标，做成 Windows 设备元数据包（`.devicemetadata-ms`）装进本机设备元数据存储。**
@@ -15,7 +41,7 @@
 1. **新增「换上厂商图标」**（`api_apply_printer_icon`，专业模式 → 总览体检 → 「能出纸的打印机」表格新增「厂商图标」列，每台真实打印机一个按钮；虚拟打印机不显示）：
    - 读 `HKLM\SYSTEM\CurrentControlSet\Enum\SWD\PRINTENUM\<GUID>` 找到队列对应 PnP 设备的 **硬件 ID**（`PRINTENUM\PantumP3300DN_series62F2`、`usbprint\pantump3300dn_series62f2` 等；跳过通用的 `PRINTENUM\LocalPrintQueue`）；
    - **找厂商图标**（纯标准库）：按驱动名里的型号/品牌关键字，在厂商程序目录（Program Files 下品牌/型号目录）、DriverStore `FileRepository` 对应目录、`spool\drivers\x64\3` 里找 `.ico` 或 PE 文件（exe/dll）的 `RT_GROUP_ICON` 资源；解析 PE 资源取图标组，选尺寸最大的一个（本机奔图 P3300DN 取自 `pt3300sd.exe` 的 32×32 厂商图标）；系统自带驱动（Microsoft IPP Class Driver 等）或找不到图标的 → 明确提示、不改动；
-   - **生成设备元数据包**：`PackageInfo.xml`（`DOID:` 前缀的 HardwareIDList、Locale=当前用户区域如 zh-CN、LastModifiedDate、PackageStructure）+ `DeviceInfo.xml`（`PrintFax.Printer`、ModelName、Manufacturer、`DeviceIconFile=DeviceInfo.ico`）+ `DeviceInfo.ico` + `WindowsInfo.xml`，用纯 Python 写成不压缩 CAB（`_write_cab`，由 `expand.exe` 解包核对结构与内容）；
+   - **生成设备元数据包**：`PackageInfo.xml`（`DOID:` 前缀的 HardwareIDList、Locale=当前用户区域如 zh-CN、LastModifiedDate、PackageStructure 指向 `DeviceInformation` / `WindowsInformation` 目录）+ `DeviceInfo.xml`（`PrintFax.Printer`、ModelName、Manufacturer、`DeviceIconFile=DeviceInfo.ico`）+ `DeviceInfo.ico` + `WindowsInfo.xml`（按系统自带的真实打印机元数据包 `63921eef-…devicemetadata-ms`（Brother）逐项核对过写法，去掉了非必要的 v2 元素），用纯 Python 写成不压缩 CAB（`_write_cab`，由 `expand.exe` 解包核对结构与内容）；
    - **安装**：复制到 `C:\ProgramData\Microsoft\Windows\DeviceMetadataStore\<locale>\<GUID>.devicemetadata-ms`（需要管理员；权限不足时明确提示重新以管理员身份打开）；关闭再打开「设备和打印机」/F5 后生效；
    - **可还原**：记入台账 `device_metadata`（printer / path / guid / locale），在「修改记录」点还原即删除该包（图标恢复系统默认）；已装过（台账记录且文件还在）再次点击提示「已经装过」，不重复安装。
 2. 版本号三处升至 `1.3.0-beta.17`；文档同步（README / 产品需求 / 开发手册 D37）。
