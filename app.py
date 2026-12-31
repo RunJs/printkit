@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.15
+打印急救箱 PrintKit v1.3.0-beta.16
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -42,7 +42,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.15"
+VERSION = "1.3.0-beta.16"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -820,6 +820,28 @@ try {
 """ + CATCH_TAIL
 
 
+
+RENAME_PRINTER_PS = r"""
+$old = $env:PK_OLDNAME; $new = $env:PK_NEWNAME
+try {
+  $p = @(Get-Printer -Name $old -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if($p.Count -eq 0){ Out-Json @{ ok = $false; code = 'NO_PRINTER'; error = "列表里找不到打印机「$old」" }; exit 0 }
+  $dup = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $new })
+  if($dup.Count -gt 0){ Out-Json @{ ok = $false; code = 'EXISTS'; error = "已经有一台打印机叫「$new」了" }; exit 0 }
+  Rename-Printer -Name $old -NewName $new -ErrorAction Stop
+  Start-Sleep -Milliseconds 500
+  $np = @(Get-Printer -Name $new -ErrorAction SilentlyContinue | Select-Object -First 1)
+  if($np.Count -eq 0){ Out-Json @{ ok = $false; error = '改名命令已执行，但列表里查不到新名字' }; exit 0 }
+  # LegacyDefaultPrinterMode=1 时默认打印机记的是名字，Rename-Printer 不会自动改：把 Device 里的旧名换成新名
+  $fixedDefault = $false
+  try {
+    $reg = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Windows'
+    $dev = (Get-ItemProperty -Path $reg -Name Device -ErrorAction SilentlyContinue).Device
+    if($dev -and ("$dev" -like ($old + ',*'))){ Set-ItemProperty -Path $reg -Name Device -Value ($new + ("$dev".Substring($old.Length))); $fixedDefault = $true }
+  } catch {}
+  Out-Json @{ ok = $true; old = $old; name = $new; driver = "$($np[0].DriverName)"; port = "$($np[0].PortName)"; fixedDefault = $fixedDefault }
+} catch { Out-Json @{ ok = $false; error = $_.Exception.Message } }
+"""
 
 DETECT_PS = r"""
 $out = @{}
@@ -2386,6 +2408,16 @@ def api_add_ip_printer(a):
     if not driver:
         return {"ok": False, "message": "请选择驱动", "error": "先从下拉列表选一个本机已安装的驱动；列表里没有就去「驱动仓库」装。"}
 
+    # 名字没填或只是自动生成的名字（IP_x / 网络打印机 x）→ 用驱动里的型号起名「型号 (IP)」，多台同型号也分得清
+    if (not pname) or pname == ("IP_%s" % ip) or pname == ("网络打印机 %s" % ip) or pname == ("网络打印机%s" % ip):
+        auto_name = _friendly_printer_name(driver, ip)
+        if auto_name:
+            pname = auto_name
+            if not valid_printer_name(pname):
+                pname = "IP_%s" % ip
+    elif not valid_printer_name(pname):
+        return {"ok": False, "message": "打印机名称不合法", "error": "名称不能包含 \\ / : * ? \" < > | 或结尾空格。"}
+
     # 这道闸：本机已有打印机指向同一个 IP（就是同一台物理打印机）→ 不建端口、不加打印机，避免把正常的队列弄乱
     local, _defname = _local_printers_snapshot()
     ex = _find_existing_by_ip(local, ip)
@@ -3099,6 +3131,15 @@ def api_restore(a):
                 r2 = run_ps(REMOVE_PORT_PS, timeout=30, env={"PK_PORTNAME": data.get("port") or ""})
                 if r2.get("ok"):
                     lines.append(r2.get("message") or "端口已移除")
+        elif kind == "printer_rename":
+            old = data.get("old") or ""
+            new = data.get("new") or ""
+            if not old or not new:
+                msg = "记录里缺少改名前后的名字，无法还原"
+            else:
+                r = run_ps(RENAME_PRINTER_PS, timeout=40, env={"PK_OLDNAME": new, "PK_NEWNAME": old})
+                ok = bool(r.get("ok"))
+                msg = ("已改回原名：%s" % old) if ok else (r.get("error") or "改回原名失败")
         elif kind == "port":
             r = run_ps(REMOVE_PORT_PS, timeout=30, env={"PK_PORTNAME": data.get("port") or ""})
             ok = bool(r.get("ok"))
@@ -3227,6 +3268,106 @@ def _pnp_kind(dv):
     if st == "Error" or (pr and pr != "CM_PROB_NONE"):
         return "device_error"
     return ""
+
+
+# ---- 打印机改名：把「只有 IP」的队列名改成「型号 (IP)」（v1.3.0-beta.16） ----
+PRINTER_IP_NAME_RE = re.compile(
+    r'^\s*(?:网络打印机|网络|IP|打印机|TCPIP|TCP/IP)?[\s_\-]*[\(（]?\s*(\d{1,3}(?:\.\d{1,3}){3})\s*[\)）]?\s*(?:[\(（]\d+[\)）])?\s*$', re.I)
+
+DRIVER_BRAND_CN = [
+    ("Pantum", "奔图"), ("Canon", "佳能"), ("Brother", "兄弟"), ("Epson", "爱普生"),
+    ("Lenovo", "联想"), ("Xerox", "施乐"), ("Kyocera", "京瓷"), ("Ricoh", "理光"),
+    ("Samsung", "三星"), ("Hewlett-Packard", "惠普"), ("HP", "惠普"),
+]
+
+
+def _ip_only_name(name):
+    """名字里除 IPv4 外没有别的有效信息（如「网络打印机 192.168.1.20」「IP_192.168.1.20」「192.168.1.20」）→ 返回 IP。"""
+    m = PRINTER_IP_NAME_RE.match(_s(name))
+    if not m:
+        return ""
+    ip = m.group(1)
+    return ip if valid_ip(ip) else ""
+
+
+def _model_from_driver(driver):
+    """从驱动名提炼型号：Pantum P3300DN Series PCL6 → 奔图 P3300DN。太通用的驱动（Microsoft IPP/PDF 等）返回空。"""
+    d = _s(driver)
+    if not d:
+        return ""
+    if re.search(r'Microsoft|Generic|Universal|Class Driver|Print To PDF|XPS|Fax|OneNote|Virtual|PDF', d, re.I):
+        return ""
+    s = re.sub(r'\s+', ' ', d).strip()
+    for _ in range(5):
+        s2 = re.sub(r'[\s\-_]*(PCL\s*\d+[a-z]?|PCL|PS3?|PostScript|Series|Driver|UPD)\s*$', '', s, flags=re.I).strip()
+        if s2 == s or not s2:
+            break
+        s = s2
+    if len(s) < 2:
+        return ""
+    low = s.lower()
+    for en, cn in DRIVER_BRAND_CN:
+        if low == en.lower() or low.startswith(en.lower() + " "):
+            s = cn + s[len(en):]
+            break
+    return s
+
+
+def _friendly_printer_name(driver, ip):
+    model = _model_from_driver(driver)
+    if not model or not ip:
+        return ""
+    model = re.sub(r'[\\/:*?"<>|]', ' ', model)
+    model = re.sub(r'\s+', ' ', model).strip()
+    if not model:
+        return ""
+    return "%s (%s)" % (model, ip)
+
+
+def _tidy_candidates(printers):
+    """名字只有 IP 的真实打印机 → 给出「型号 (IP)」的新名字（驱动能提炼型号、且不重名才列入）。"""
+    items = [p for p in (printers or []) if not _is_virtual_printer(p)]
+    names = set(_s(p.get("name")) for p in items)
+    out = []
+    for p in items:
+        nm = _s(p.get("name"))
+        ip = _ip_only_name(nm)
+        if not ip:
+            continue
+        new_name = _friendly_printer_name(p.get("driver"), ip)
+        if not new_name or new_name == nm or new_name in names:
+            continue
+        out.append({"name": nm, "newName": new_name, "ip": ip,
+                    "driver": _s(p.get("driver")), "default": bool(p.get("default"))})
+    return out
+
+
+def api_tidy_printer_names(a):
+    """把名字只有 IP 的打印机改成「型号 (IP)」，便于多台同型号打印机区分；记台账可还原。"""
+    if not IS_WINDOWS:
+        return {"ok": False, "message": "仅支持 Windows", "error": "仅支持 Windows"}
+    items, _def = _local_printers_snapshot()
+    cands = _tidy_candidates(items)
+    if not cands:
+        return {"ok": True, "message": "没有需要改名的打印机", "lines": ["没有名字只有 IP、且能从驱动认出型号的打印机。"],
+                "data": {"renamed": [], "skipped": []}}
+    renamed, skipped, lines = [], [], []
+    for c in cands:
+        r = run_ps(RENAME_PRINTER_PS, timeout=40, env={"PK_OLDNAME": c["name"], "PK_NEWNAME": c["newName"]})
+        if r.get("ok"):
+            renamed.append({"from": c["name"], "to": c["newName"]})
+            ledger_add("printer_rename", "重命名打印机：%s → %s" % (c["name"], c["newName"]),
+                       "改成「型号 (IP)」，便于区分多台打印机", {"old": c["name"], "new": c["newName"]})
+            lines.append("已改名：%s → %s%s" % (c["name"], c["newName"], "（默认打印机同步）" if r.get("fixedDefault") else ""))
+        else:
+            skipped.append({"name": c["name"], "reason": r.get("error") or "改名失败"})
+            lines.append("没改成：%s（%s）" % (c["name"], r.get("error") or "改名失败"))
+    ok = not skipped
+    msg = ("已改名 %d 台打印机" % len(renamed)) if ok else ("改名完成：成功 %d 台，失败 %d 台" % (len(renamed), len(skipped)))
+    if renamed:
+        log_ok("重命名 IP 打印机：%s" % "；".join("%s → %s" % (x["from"], x["to"]) for x in renamed))
+    return {"ok": ok, "message": msg, "lines": lines,
+            "data": {"renamed": renamed, "skipped": skipped}}
 
 
 def _detect_raw():
@@ -3368,6 +3509,7 @@ def api_detect(a):
         "ips": _local_ipv4s(), "host": socket.gethostname(),
         "spooler": res.get("spooler") or {}, "queue": int(res.get("queue") or 0),
         "defaults": res.get("defaults") or [], "pnp": meta["pnp"],
+        "tidy": _tidy_candidates(meta["real"]),
     }
     try:
         set_tray_alert(issue.get("code") not in ("ok",))
@@ -3979,6 +4121,7 @@ ACTIONS = {
     "clear_spool": api_clear_spool,
     "create_port": api_create_port,
     "add_ip_printer": api_add_ip_printer,
+    "tidy_printer_names": api_tidy_printer_names,
     "add_share_printer": api_add_share_printer,
     "ipp_discover": api_ipp_discover,
     "ipp_add": api_ipp_add,

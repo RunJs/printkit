@@ -603,6 +603,8 @@ body.wiz-on .wiz{display:flex}
 .wz-quick-txt{flex:1;min-width:220px}
 .wz-quick-txt b{display:block;font-size:15.5px;color:var(--ink);line-height:1.5}
 .wz-quick-txt span{display:block;font-size:13.5px;color:var(--muted);line-height:1.6;margin-top:2px}
+.wz-tidy{border-left-color:var(--amber)}
+#wzTidyList{color:var(--ink-2);line-height:1.75}
 .wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-opt.active .go{color:var(--green)}
 .wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
@@ -1079,6 +1081,11 @@ body.wiz-on .wiz{display:flex}
         <div class="wz-quick-txt"><b>打印卡住 / 队列有任务？</b><span>先看是否卡纸、缺纸、没开机；多数情况下清空队列并重启服务就能恢复。</span></div>
         <button type="button" class="wz-btn" id="wzHomeFixBtn">清空队列 + 重启打印服务 <span class="arr">→</span></button>
         <div id="wzHomeFoldRes" class="wz-tiny"></div>
+      </div>
+      <div class="wz-card wz-quick wz-tidy" id="wzTidy" hidden>
+        <div class="wz-quick-txt"><b id="wzTidyTitle">有打印机名字只有 IP 地址</b><span id="wzTidyList"></span></div>
+        <button type="button" class="wz-btn" id="wzTidyBtn">改成「型号 (IP)」<span class="arr">→</span></button>
+        <div id="wzTidyRes" class="wz-tiny" style="flex-basis:100%"></div>
       </div>
       <button type="button" class="wz-errlink" id="wzErrLink">
         <span><b>还是不行？打开错误速查</b><span class="sub">按现象或错误码查，点进去自动展开对应条目</span></span>
@@ -2932,6 +2939,8 @@ function wzDetectHome(force){
       if(hero1) hero1.className = 'wz-opt major wz-hero bad';
       var ic1 = $('#wzHomeStateIcon');
       if(ic1) ic1.textContent = '!';
+      var tdy = $('#wzTidy');
+      if(tdy) tdy.hidden = true;
       if(sb){
         sb.innerHTML = '<b>自动检查没成功：</b>' + esc(r.error || r.message || '') + '。点这里再查一次。';
       }
@@ -2989,6 +2998,52 @@ function wzRenderHome(d){
       hostHint.textContent = '这台电脑现在没有可用打印机，先点上面把它找回来';
     }
   }
+  wzTidyRender(d.tidy || []);
+}
+
+/* ---- 名字只有 IP 的打印机：一键改成「型号 (IP)」，多台同型号也分得清 ---- */
+function wzTidyRender(list){
+  var box = $('#wzTidy');
+  if(!box) return;
+  WZ.tidy = list || [];
+  if(!WZ.tidy.length){ box.hidden = true; return; }
+  box.hidden = false;
+  var t = $('#wzTidyTitle'), l = $('#wzTidyList'), res = $('#wzTidyRes');
+  if(t) t.textContent = '有 ' + WZ.tidy.length + ' 台打印机名字只有 IP，认不出是哪台';
+  if(l){
+    l.innerHTML = WZ.tidy.slice(0, 4).map(function(x){
+      return esc(x.name) + ' → ' + esc(x.newName);
+    }).join('<br>') + (WZ.tidy.length > 4 ? '<br>…另有 ' + (WZ.tidy.length - 4) + ' 台' : '');
+  }
+  if(res) res.textContent = '';
+}
+
+function wzTidyRun(){
+  var btn = $('#wzTidyBtn'), res = $('#wzTidyRes');
+  if(!btn || btn.disabled) return;
+  btn.disabled = true;
+  var old = btn.innerHTML;
+  btn.innerHTML = '<span class="wz-spin"></span>正在改名…';
+  api('tidy_printer_names', {}).then(function(r){
+    btn.disabled = false;
+    btn.innerHTML = old;
+    if(r.ok){
+      toast('已改成「型号 (IP)」', 'ok');
+      WZ.detectedAt = 0;
+      wzDetectHome(true);
+      return;
+    }
+    if(res){
+      var lines = (r.lines || []).slice(0, 6);
+      res.innerHTML = '<b>' + esc(r.message || '改名没成功') + '</b>' + (r.error ? '：' + esc(r.error) : '') +
+        (lines.length ? '<br>' + lines.map(esc).join('<br>') : '');
+    }
+    if(r.data && r.data.renamed && r.data.renamed.length){ WZ.detectedAt = 0; }
+  }).catch(function(){
+    btn.disabled = false;
+    btn.innerHTML = old;
+    if(res) res.textContent = '改名请求失败，请稍后再试。';
+  });
 }
 
 function wzOpenLocal(){
@@ -4078,6 +4133,8 @@ function wzInit(){
   if(llink) llink.addEventListener('click', function(){ wzOpenPro('ledger'); });
   var elink = $('#wzErrLink');
   if(elink) elink.addEventListener('click', function(){ wzOpenPro('errors'); });
+  var tbtn = $('#wzTidyBtn');
+  if(tbtn) tbtn.addEventListener('click', wzTidyRun);
   $('#wzPro').addEventListener('click', function(){ wzOpenPro('home'); });
   $('#wzPro2').addEventListener('click', function(){ wzOpenPro('home'); });
   $('#wzQuit').addEventListener('click', function(){ exitApp(); });

@@ -595,6 +595,8 @@ body.wiz-on .wiz{display:flex}
 .wz-quick-txt{flex:1;min-width:220px}
 .wz-quick-txt b{display:block;font-size:15.5px;color:var(--ink);line-height:1.5}
 .wz-quick-txt span{display:block;font-size:13.5px;color:var(--muted);line-height:1.6;margin-top:2px}
+.wz-tidy{border-left-color:var(--amber)}
+#wzTidyList{color:var(--ink-2);line-height:1.75}
 .wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-opt.active .go{color:var(--green)}
 .wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
