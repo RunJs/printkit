@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.12
+打印急救箱 PrintKit v1.3.0-beta.13
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -42,7 +42,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.12"
+VERSION = "1.3.0-beta.13"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -2714,13 +2714,7 @@ def _triage_build(res):
     elif jobs and not tiny:
         add(sug, "info", "文档卡在队列里", "队列里有 %d 个任务还没打完" % len(jobs),
             "先看打印机是否缺纸、卡纸、没开机；都正常就清空队列并重启打印服务。")
-    if main_app and (app_hours >= 6 or (app_hours >= 2 and def_changes > 0)):
-        why = "%s 已连续运行 %.1f 小时" % (app_label, app_hours)
-        if def_changes > 0:
-            why += "，最近 24 小时默认打印机改过 %d 次" % def_changes
-        why += "。如果刚从它打印时只响、不出纸，多半是它状态异常：保存文档，关掉全部 WPS / Word 重开再打。"
-        add(sug, "info", "WPS / Word 等软件打印",
-            "怀疑 %s 长时间运行，打印状态可能失效" % app_label, why)
+    # 只有“正在运行、没打印、但 WPS/Word 已开了很久”不算病，不主动弹；只在队列抓到极小空作业时才指向第 26 条
     # 同一个速查条目只保留最先命中的一条
     seen, out = set(), []
     for s in sug:
