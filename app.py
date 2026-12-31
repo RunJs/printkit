@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.16
+打印急救箱 PrintKit v1.3.0-beta.17
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -33,6 +33,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import webbrowser
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -42,7 +43,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.16"
+VERSION = "1.3.0-beta.17"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -3140,6 +3141,18 @@ def api_restore(a):
                 r = run_ps(RENAME_PRINTER_PS, timeout=40, env={"PK_OLDNAME": new, "PK_NEWNAME": old})
                 ok = bool(r.get("ok"))
                 msg = ("已改回原名：%s" % old) if ok else (r.get("error") or "改回原名失败")
+        elif kind == "device_metadata":
+            pth = data.get("path") or ""
+            try:
+                if pth and os.path.isfile(pth):
+                    os.remove(pth)
+                    ok = True
+                    msg = "已移除设备元数据包，打印机图标将恢复系统默认（重开「设备和打印机」后生效）"
+                else:
+                    ok = True
+                    msg = "设备元数据包已不存在（可能已被删除）"
+            except Exception as exc:
+                msg = "移除设备元数据包失败：%s" % exc
         elif kind == "port":
             r = run_ps(REMOVE_PORT_PS, timeout=30, env={"PK_PORTNAME": data.get("port") or ""})
             ok = bool(r.get("ok"))
@@ -3368,6 +3381,418 @@ def api_tidy_printer_names(a):
         log_ok("重命名 IP 打印机：%s" % "；".join("%s → %s" % (x["from"], x["to"]) for x in renamed))
     return {"ok": ok, "message": msg, "lines": lines,
             "data": {"renamed": renamed, "skipped": skipped}}
+
+
+# ---- 打印机「设备元数据」图标（v1.3.0-beta.17）：
+#      Windows 控制面板「设备和打印机」的图标：厂商设备元数据包（DeviceIconFile）→ 驱动 INF → 系统通用图标。
+#      这里从厂商已装的驱动/软件文件里取图标，打成 .devicemetadata-ms 放进系统设备元数据存储，让控制面板显示厂商图标。
+DEVICE_METADATA_NS = "http://schemas.microsoft.com/windows/DeviceMetadata"
+
+
+def _locale_name():
+    try:
+        buf = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
+            return buf.value or "en-US"
+    except Exception:
+        pass
+    return "en-US"
+
+
+def _printqueue_devices():
+    """SWD\\PRINTENUM 下的打印队列设备（友好名 / 硬件 ID / 容器 ID）。"""
+    if not IS_WINDOWS:
+        return []
+    out = []
+    try:
+        import winreg
+        root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Enum\SWD\PRINTENUM")
+    except Exception:
+        return []
+    i = 0
+    while True:
+        try:
+            sub = winreg.EnumKey(root, i)
+        except OSError:
+            break
+        i += 1
+        try:
+            k = winreg.OpenKey(root, sub)
+
+            def _qv(nm):
+                try:
+                    return winreg.QueryValueEx(k, nm)[0]
+                except OSError:
+                    return None
+            hw = _qv("HardwareID") or []
+            if isinstance(hw, str):
+                hw = [hw]
+            out.append({"key": sub, "friendly": _s(_qv("FriendlyName")),
+                        "hwids": [str(x).strip() for x in hw if str(x).strip()],
+                        "container": str(_qv("ContainerID") or "")})
+        except Exception:
+            continue
+    return out
+
+
+def _pe_icon_groups(path):
+    """从 PE 文件（exe/dll）读出全部图标组：[{ico, sizes, area, max}]。纯标准库。"""
+    try:
+        with open(path, "rb") as fh:
+            d = fh.read(80 * 1024 * 1024)
+    except Exception:
+        return []
+    try:
+        if d[:2] != b"MZ":
+            return []
+        pe = struct.unpack_from("<I", d, 0x3C)[0]
+        if d[pe:pe + 4] != b"PE\0\0":
+            return []
+        nsec = struct.unpack_from("<H", d, pe + 6)[0]
+        optsz = struct.unpack_from("<H", d, pe + 20)[0]
+        opt = pe + 24
+        magic = struct.unpack_from("<H", d, opt)[0]
+        dd = opt + (96 if magic == 0x10B else 112)
+        res_rva = struct.unpack_from("<I", d, dd + 16)[0]
+        if not res_rva or dd + 20 > len(d):
+            return []
+        secs = []
+        so = opt + optsz
+        for i in range(nsec):
+            s = so + i * 40
+            vs, va, rsz, raw = struct.unpack_from("<IIII", d, s + 8)
+            secs.append((va, vs, raw, rsz))
+
+        def r2o(rva):
+            for va, vs, raw, rsz in secs:
+                if va <= rva < va + max(vs, rsz):
+                    o = raw + (rva - va)
+                    return o if 0 <= o < len(d) else None
+            return None
+        base = r2o(res_rva)
+        if base is None:
+            return []
+
+        def walk(off, path):
+            items = []
+            if off + 16 > len(d):
+                return items
+            n = struct.unpack_from("<H", d, off + 12)[0] + struct.unpack_from("<H", d, off + 14)[0]
+            for i in range(n):
+                e = off + 16 + i * 8
+                if e + 8 > len(d):
+                    break
+                name, data = struct.unpack_from("<II", d, e)
+                nm = name if not (name & 0x80000000) else ("@", name & 0x7FFFFFFF)
+                if data & 0x80000000:
+                    items += walk(base + (data & 0x7FFFFFFF), path + (nm,))
+                else:
+                    de = base + data
+                    if de + 8 <= len(d):
+                        rva, sz = struct.unpack_from("<II", d, de)
+                        items.append((path + (nm,), rva, sz))
+            return items
+        res = {}
+        for pth, rva, sz in walk(base, ()):
+            res[pth] = (rva, sz)
+        out = []
+        for pth, (rva, sz) in res.items():
+            if len(pth) < 3 or pth[-3] != 14:   # RT_GROUP_ICON
+                continue
+            off = r2o(rva)
+            if off is None or off + sz > len(d) or sz < 6:
+                continue
+            b = d[off:off + sz]
+            cnt = struct.unpack_from("<H", b, 4)[0]
+            imgs = []
+            for i in range(min(cnt, 16)):
+                e = 6 + i * 14
+                if e + 14 > len(b):
+                    break
+                w, h, cc, _rsv = b[e], b[e + 1], b[e + 2], b[e + 3]
+                planes, bpp, _bytes_in_res, nid = struct.unpack_from("<HHIH", b, e + 4)
+                cand = [p2 for p2 in res if len(p2) >= 3 and p2[-3] == 3 and p2[-2] == nid]
+                if not cand:
+                    continue
+                irva, isz = res[cand[0]]
+                ioff = r2o(irva)
+                if ioff is None or ioff + isz > len(d) or isz <= 0:
+                    continue
+                imgs.append((w, h, cc, planes, bpp, isz, d[ioff:ioff + isz]))
+            if not imgs:
+                continue
+            ico = bytearray(struct.pack("<HHH", 0, 1, len(imgs)))
+            data_off = 6 + 16 * len(imgs)
+            blob = bytearray()
+            sizes = []
+            for (w, h, cc, planes, bpp, isz, img) in imgs:
+                ico += struct.pack("<BBBBHHII", w, h, cc, 0, planes or 1, bpp or 32, isz, data_off + len(blob))
+                blob += img
+                sizes.append([w or 256, h or 256])
+            ico += blob
+            out.append({"ico": bytes(ico), "sizes": sizes,
+                        "area": sum(a * b for a, b in sizes), "max": max(max(a, b) for a, b in sizes)})
+        return out
+    except Exception:
+        return []
+
+
+def _vendor_icon_keys(p):
+    """从驱动名拆出找图标用的关键字：强关键字（型号/数字，如 3300、p3300dn）与品牌英文名（pantum）。"""
+    drv = _s(p.get("driver"))
+    model = _model_from_driver(drv) or ""
+    strong = set()
+    for t in re.split(r"[^0-9A-Za-z]+", drv):
+        if len(t) >= 4:
+            strong.add(t.lower())
+    for t in re.split(r"[^0-9]+", drv):
+        if len(t) >= 3:
+            strong.add(t.lower())
+    brand_en = ""
+    for en, cn in DRIVER_BRAND_CN:
+        if model.startswith(cn):
+            brand_en = en.lower()
+            strong.discard(en.lower())
+            break
+    return strong, brand_en
+
+
+def _vendor_icon_for_printer(p):
+    """在厂商程序目录 / 已装驱动文件里找厂商图标（.ico 或 PE 资源）。返回 {ico, source, sizes} 或 None。"""
+    drv = _s(p.get("driver"))
+    if not drv or re.search(r"Microsoft|Generic|Class Driver|Print To PDF|XPS|Fax|OneNote|Virtual|PDF", drv, re.I):
+        return None
+    strong, brand = _vendor_icon_keys(p)
+    if not strong and not brand:
+        return None
+    dirs = []
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+        if not base or not os.path.isdir(base):
+            continue
+        try:
+            for nm in os.listdir(base):
+                ln = nm.lower()
+                if (brand and brand in ln) or any(k in ln for k in strong):
+                    dirs.append(os.path.join(base, nm))
+        except OSError:
+            pass
+    wd = os.environ.get("windir") or r"C:\Windows"
+    repo = os.path.join(wd, r"System32\DriverStore\FileRepository")
+    if os.path.isdir(repo):
+        try:
+            for nm in os.listdir(repo):
+                ln = nm.lower()
+                if any(k in ln for k in strong):
+                    dirs.append(os.path.join(repo, nm))
+        except OSError:
+            pass
+    for cand in (os.path.join(wd, r"System32\spool\drivers\x64\3"),
+                 os.path.join(wd, r"System32\spool\drivers\W32X86\3")):
+        if os.path.isdir(cand):
+            dirs.append(cand)
+    files = []
+    for d in dirs:
+        try:
+            for dp, _dn, fn in os.walk(d):
+                for f in fn:
+                    files.append(os.path.join(dp, f))
+                    if len(files) > 1200:
+                        break
+                if len(files) > 1200:
+                    break
+        except Exception:
+            pass
+    strong_files, weak_files = [], []
+    for fp in files:
+        low = os.path.basename(fp).lower()
+        if any(k in low for k in strong):
+            strong_files.append(fp)
+        elif brand and brand in low:
+            weak_files.append(fp)
+
+    def _scan(flist):
+        best = None
+        for fp in flist:
+            low = os.path.basename(fp).lower()
+            ext = os.path.splitext(low)[1]
+            if ext == ".ico":
+                try:
+                    b = open(fp, "rb").read()
+                    if len(b) > 22 and b[:4] == b"\x00\x00\x01\x00":
+                        cnt = struct.unpack_from("<H", b, 4)[0]
+                        sizes = []
+                        for i in range(min(cnt, 16)):
+                            e = 6 + i * 16
+                            if e + 16 <= len(b):
+                                sizes.append([b[e] or 256, b[e + 1] or 256])
+                        if sizes:
+                            score = (max(max(a, c) for a, c in sizes), sum(a * c for a, c in sizes), len(sizes))
+                            if best is None or score > best[0]:
+                                best = (score, {"ico": b, "source": fp, "sizes": sizes})
+                except Exception:
+                    pass
+                continue
+            if ext not in (".exe", ".dll", ".cpl", ".ocx"):
+                continue
+            for g in _pe_icon_groups(fp):
+                score = (g["max"], g["area"], len(g["sizes"]))
+                if best is None or score > best[0]:
+                    best = (score, {"ico": g["ico"], "source": fp, "sizes": g["sizes"]})
+        return best[1] if best else None
+
+    return _scan(strong_files) or _scan(weak_files)
+
+
+def _write_cab(files, path):
+    """把 [(包内路径, bytes)] 写成不压缩的多文件 CAB（.devicemetadata-ms 本质就是 CAB）。"""
+    stream = bytearray()
+    entries = []
+    for name, data in files:
+        entries.append((name, len(stream), len(data)))
+        stream += data
+    blocks = [bytes(stream[i:i + 32768]) for i in range(0, len(stream), 32768)] or [b""]
+    nb = [n.encode("ascii", "replace") for n, _o, _s in entries]
+    coff_files = 36 + 8
+    coff_data = coff_files + sum(16 + len(x) + 1 for x in nb)
+    total = coff_data + sum(8 + len(b) for b in blocks)
+    out = bytearray()
+    out += b"MSCF" + struct.pack("<IIIII", 0, total, 0, coff_files, 0)
+    out += struct.pack("<BBHHHHH", 3, 1, 1, len(entries), 0, 0x1234, 0)   # 版本 1.3 / 1 文件夹 / N 文件
+    out += struct.pack("<IHH", coff_data, len(blocks), 0)                 # CFFOLDER：无压缩
+    lt = time.localtime()
+    dosdate = ((max(lt.tm_year - 1980, 0)) << 9) | (lt.tm_mon << 5) | lt.tm_mday
+    dostime = (lt.tm_hour << 11) | (lt.tm_min << 5) | (lt.tm_sec // 2)
+    for (name, off, size), bname in zip(entries, nb):
+        out += struct.pack("<IIHHHH", size, off, 0, dosdate, dostime, 0x20) + bname + b"\0"
+    for b in blocks:
+        out += struct.pack("<IHH", 0, len(b), len(b)) + b
+    with open(path, "wb") as fh:
+        fh.write(out)
+
+
+def _build_device_metadata_package(p, dev, icon):
+    """按 Windows 设备元数据包结构（PackageInfo / DeviceInfo / WindowsInfo）生成 .devicemetadata-ms。"""
+    guid = str(uuid.uuid4())
+    locale = _locale_name()
+    model = _model_from_driver(_s(p.get("driver"))) or _s(p.get("name")) or "Printer"
+    brand = (_s(p.get("driver")).split() or ["PrintKit"])[0]
+    hlist = []
+    seen = set()
+    for h in (dev.get("hwids") or []):
+        h = _s(h)
+        if not h or h.lower() == "printenum\\localprintqueue" or len(h) > 207:
+            continue
+        if h.lower() in seen:
+            continue
+        seen.add(h.lower())
+        hlist.append("DOID:" + h)
+    if not hlist:
+        raise ValueError("这台打印机没有可用的硬件 ID")
+    esc = lambda s: html_lib.escape(str(s), quote=False)
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    pkg_info = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<PackageInfo xmlns="http://schemas.microsoft.com/windows/DeviceMetadata/PackageInfo/2007/11/" '
+                'xmlns:v2="http://schemas.microsoft.com/windows/2010/08/DeviceMetadata/PackageInfov2">\n'
+                '  <MetadataKey>\n    <HardwareIDList>\n' +
+                "".join('      <HardwareID>%s</HardwareID>\n' % esc(h) for h in hlist) +
+                '    </HardwareIDList>\n'
+                '    <Locale default="true">%s</Locale>\n'
+                '    <LastModifiedDate>%s</LastModifiedDate>\n'
+                '    <v2:MultipleLocale>false</v2:MultipleLocale>\n'
+                '  </MetadataKey>\n'
+                '  <PackageStructure>\n'
+                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/PackageInfo/2007/11/">PackageInfo.xml</Metadata>\n'
+                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/DeviceInfo/2007/11/">DeviceInformation\\DeviceInfo.xml</Metadata>\n'
+                '    <Metadata MetadataID="http://schemas.microsoft.com/windows/DeviceMetadata/WindowsInfo/2007/11/">WindowsInformation\\WindowsInfo.xml</Metadata>\n'
+                '  </PackageStructure>\n'
+                '</PackageInfo>\n' % (esc(locale), now))
+    dev_info = ('<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n'
+                '<DeviceInfo xmlns="http://schemas.microsoft.com/windows/DeviceMetadata/DeviceInfo/2007/11/">\n'
+                '  <DeviceCategoryList>\n    <DeviceCategory>PrintFax.Printer</DeviceCategory>\n  </DeviceCategoryList>\n'
+                '  <ModelName>%s</ModelName>\n'
+                '  <Manufacturer>%s</Manufacturer>\n'
+                '  <DeviceIconFile>DeviceInfo.ico</DeviceIconFile>\n'
+                '</DeviceInfo>\n' % (esc(model), esc(brand)))
+    win_info = ('<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n'
+                '<WindowsInfo xmlns="http://schemas.microsoft.com/windows/DeviceMetadata/WindowsInfo/2007/11/">\n'
+                '  <ShowDeviceInDisconnectedState>true</ShowDeviceInDisconnectedState>\n'
+                '  <LaunchDeviceStageOnDeviceConnect>false</LaunchDeviceStageOnDeviceConnect>\n'
+                '  <LaunchDeviceStageFromExplorer>false</LaunchDeviceStageFromExplorer>\n'
+                '</WindowsInfo>\n')
+    tmpdir = os.path.join(tempfile.gettempdir(), "PrintKit_meta_%s" % guid[:8])
+    os.makedirs(tmpdir, exist_ok=True)
+    pkg_path = os.path.join(tmpdir, guid + ".devicemetadata-ms")
+    files = [("PackageInfo.xml", pkg_info.encode("utf-8")),
+             ("DeviceInformation\\DeviceInfo.xml", dev_info.encode("utf-8")),
+             ("DeviceInformation\\DeviceInfo.ico", icon["ico"]),
+             ("WindowsInformation\\WindowsInfo.xml", win_info.encode("utf-8"))]
+    _write_cab(files, pkg_path)
+    return {"path": pkg_path, "guid": guid, "locale": locale, "size": os.path.getsize(pkg_path)}
+
+
+def api_apply_printer_icon(a):
+    """给一台打印机装上「厂商图标」（设备元数据包），控制面板「设备和打印机」的图标随之改变。"""
+    if not IS_WINDOWS:
+        return {"ok": False, "message": "仅支持 Windows", "error": "仅支持 Windows"}
+    name = _s(a.get("printer"))
+    if not name:
+        return {"ok": False, "message": "没指定打印机", "error": "请刷新后重试。"}
+    for it in _ledger_load():
+        dd = it.get("data") or {}
+        if it.get("kind") == "device_metadata" and dd.get("printer") == name and dd.get("path") and os.path.isfile(dd.get("path")):
+            return {"ok": True, "message": "这台打印机已经装过厂商图标了",
+                    "lines": ["已安装：%s" % dd.get("path"), "如果控制面板还没变，关掉「设备和打印机」再打开一次（或按 F5）。"],
+                    "data": {"already": True}}
+    items, _def = _local_printers_snapshot()
+    p = None
+    for x in items:
+        if _s(x.get("name")) == name:
+            p = x
+            break
+    if not p:
+        return {"ok": False, "message": "找不到这台打印机", "error": "列表里没有这台打印机，请重新体检后再试。"}
+    dev = None
+    for d in _printqueue_devices():
+        if d.get("friendly") == name:
+            dev = d
+            break
+    if not dev:
+        return {"ok": False, "message": "没找到这台打印机的系统设备记录",
+                "error": "系统里没有对应的 SWD\\PRINTENUM 设备，没法给它加设备元数据图标。"}
+    hit = _vendor_icon_for_printer(p)
+    if not hit:
+        return {"ok": False, "message": "没找到厂商图标",
+                "error": "在厂商的驱动/软件文件里没找到图标（系统自带驱动，或厂商程序没装在这台电脑上）。"}
+    try:
+        pkg = _build_device_metadata_package(p, dev, hit)
+    except Exception as exc:
+        return {"ok": False, "message": "生成设备元数据包失败", "error": str(exc)}
+    pd = os.environ.get("ProgramData") or r"C:\ProgramData"
+    store = os.path.join(pd, "Microsoft", "Windows", "DeviceMetadataStore", pkg["locale"])
+    target = os.path.join(store, pkg["guid"] + ".devicemetadata-ms")
+    try:
+        os.makedirs(store, exist_ok=True)
+        shutil.copyfile(pkg["path"], target)
+    except PermissionError:
+        return {"ok": False, "message": "需要管理员权限",
+                "error": "写入设备元数据存储被拒绝。请退出程序，重新双击打开并在弹窗点「是」，再试一次。"}
+    except Exception as exc:
+        return {"ok": False, "message": "安装设备元数据包失败", "error": str(exc)}
+    ledger_add("device_metadata", "安装设备元数据图标：%s" % name,
+               "厂商图标来自 %s；包 %s" % (os.path.basename(hit.get("source") or ""), pkg["guid"]),
+               {"printer": name, "path": target, "guid": pkg["guid"], "locale": pkg["locale"]})
+    log_ok("安装设备元数据图标：%s（%s）" % (name, target))
+    sizes = hit.get("sizes") or []
+    sz_txt = " / ".join("%d×%d" % (w, h) for w, h in
+                        sorted({(w, h) for w, h in sizes}, key=lambda t: (-t[0], -t[1]))[:4])
+    lines = [
+        "打印机：%s" % name,
+        "厂商图标：%s（%s）" % (os.path.basename(hit.get("source") or ""), sz_txt),
+        "设备元数据包：%s" % target,
+        "接下来：关闭再打开「设备和打印机」（或按 F5）；还没变就重启一次资源管理器或电脑。",
+    ]
+    return {"ok": True, "message": "已装上厂商图标（设备元数据）", "lines": lines,
+            "data": {"path": target, "guid": pkg["guid"], "iconSource": hit.get("source"), "sizes": sizes}}
 
 
 def _detect_raw():
@@ -4122,6 +4547,7 @@ ACTIONS = {
     "create_port": api_create_port,
     "add_ip_printer": api_add_ip_printer,
     "tidy_printer_names": api_tidy_printer_names,
+    "apply_printer_icon": api_apply_printer_icon,
     "add_share_printer": api_add_share_printer,
     "ipp_discover": api_ipp_discover,
     "ipp_add": api_ipp_add,

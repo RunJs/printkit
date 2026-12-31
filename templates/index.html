@@ -1514,14 +1514,17 @@ function renderOverview(res){
       var stPill = p.offline ? statusPill('脱机', 'bad') : (p.status === 'Normal' ? statusPill('正常', 'ok') : statusPill(p.status || '未知', 'warn'));
       var sh = p.shared ? statusPill('共享为 ' + (p.shareName || '—'), 'blue') : '<span class="muted">—</span>';
       var dupTag = dupSet[deviceKey(p)] ? ' <span class="tag">重复</span>' : '';
-      return '<tr><td><b>' + esc(p.name) + '</b>' + (p.default ? ' <span class="tag">默认</span>' : '') + dupTag + '</td><td>' + esc(p.driver || '—') + '</td><td class="mono">' + esc(p.port || '—') + '</td><td>' + stPill + '</td><td>' + sh + '</td></tr>';
+      var ico = isVirtualPrinter(p) ? '<span class="muted">—</span>'
+        : '<button type="button" class="btn btn-ghost btn-sm" data-printer-icon="' + esc(p.name) + '" title="从厂商驱动里取图标，做成设备元数据包，让控制面板「设备和打印机」显示厂商图标（可改回）">换上厂商图标</button>';
+      return '<tr><td><b>' + esc(p.name) + '</b>' + (p.default ? ' <span class="tag">默认</span>' : '') + dupTag + '</td><td>' + esc(p.driver || '—') + '</td><td class="mono">' + esc(p.port || '—') + '</td><td>' + stPill + '</td><td>' + sh + '</td><td>' + ico + '</td></tr>';
     }).join('');
   }
-  var tblHead = '<thead><tr><th>名称</th><th>驱动</th><th>端口</th><th>状态</th><th>共享</th></tr></thead>';
+  var tblHead = '<thead><tr><th>名称</th><th>驱动</th><th>端口</th><th>状态</th><th>共享</th><th>厂商图标</th></tr></thead>';
   var prTitle = uniqueP.length + ' 台' + (dupN ? '（另有 ' + dupN + ' 个重复/残留队列）' : '');
   var prHtml = '<div class="rcard" style="margin-bottom:16px"><h5>能出纸的打印机 <em>' + prTitle + '</em></h5>';
   if(realP.length){
     prHtml += '<div class="tbl-wrap"><table class="tbl">' + tblHead + '<tbody>' + printerRows(realP) + '</tbody></table></div>';
+    prHtml += '<p class="hint" style="margin:10px 0 0">「换上厂商图标」：从厂商驱动/软件里取产品图标，做成 Windows 设备元数据包，控制面板「设备和打印机」里的图标就从通用打印机变成厂商图标。不想要了可在「修改记录」还原。</p>';
     if(dupN) prHtml += '<p class="hint" style="margin:10px 0 0">标「重复」的队列与其它队列指向同一台设备，多半是以前连接留下的；不用的话在 Windows 设置里删掉即可，不影响在用的那台。</p>';
   } else {
     prHtml += '<div class="empty-state">没有检测到能出纸的打印机。</div>';
@@ -1572,6 +1575,32 @@ function renderOverview(res){
   slot.innerHTML = h;
   renderCompatList();
   $('#overviewStamp').textContent = '最近体检 ' + nowHM();
+}
+
+/* 总览「厂商图标」：把厂商驱动里的图标做成设备元数据包，控制面板「设备和打印机」即显示厂商图标 */
+function applyPrinterIcon(btn){
+  if(!btn || btn.disabled) return;
+  var name = btn.getAttribute('data-printer-icon') || '';
+  if(!name) return;
+  var old = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="wz-spin"></span>处理中…';
+  api('apply_printer_icon', {printer: name}).then(function(r){
+    var lines = (r.lines || []).map(esc).join('<br>');
+    if(r.ok){
+      btn.innerHTML = '已装厂商图标 ✓';
+      toast(r.message || '已装上厂商图标', 'ok');
+      var extra = (r.data && r.data.already) ? '' : '<br><br><span class="small muted">想恢复默认图标：到「修改记录」点还原。</span>';
+      confirmBox({title: r.message || '已装上厂商图标', html: (lines || '') + extra, okText: '知道了', danger: false});
+    } else {
+      btn.disabled = false; btn.innerHTML = old;
+      toast(r.message || '没装成', 'warn');
+      confirmBox({title: r.message || '没装成', html: (r.error ? esc(r.error) : '') + (lines ? '<br>' + lines : ''), okText: '知道了', danger: false});
+    }
+  }).catch(function(){
+    btn.disabled = false; btn.innerHTML = old;
+    toast('请求失败，请稍后再试', 'err');
+  });
 }
 
 function runOverview(btn){
@@ -2707,6 +2736,8 @@ document.addEventListener('click', function(e){
   if(wf){ wzOpenWizard(); wzGo('fix'); return; }
   var qs = t.closest('[data-quick-share]');
   if(qs){ quickSharePrinter(qs); return; }
+  var pi = t.closest('[data-printer-icon]');
+  if(pi){ applyPrinterIcon(pi); return; }
   var qc = t.closest('[data-compat-quick]');
   if(qc){ quickCompat(qc); return; }
   var errHit = t.closest('[data-err-key],[data-err-search]');
