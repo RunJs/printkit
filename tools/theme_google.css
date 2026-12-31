@@ -588,6 +588,10 @@ body.wiz-on .wiz{display:flex}
 .wz-pick.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-pick.active .arr{color:var(--green)}
 .wz-pick .sub{display:block;font-size:13px;font-weight:500;color:var(--muted);margin-top:2px}
+.wz-triage-chips{display:flex;flex-wrap:wrap;gap:8px}
+.wz-chip{background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:13.5px;color:var(--ink-2);cursor:pointer;transition:.14s}
+.wz-chip:hover{background:var(--primary-soft);border-color:var(--primary-line);color:var(--primary-ink)}
+.cb.flash{outline:3px solid var(--primary-line);outline-offset:2px;border-radius:12px}
 @media (max-width:760px){ .wz-duo{grid-template-columns:1fr} }
 /* ---------- v1.3.0-beta.6：测试页确认 / 已连好 / 缓存清理 ---------- */
 .wz-test-confirm{margin-top:2px;font-size:14.5px;color:var(--ink-2);line-height:1.8}

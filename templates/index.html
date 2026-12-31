@@ -596,6 +596,10 @@ body.wiz-on .wiz{display:flex}
 .wz-pick.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-pick.active .arr{color:var(--green)}
 .wz-pick .sub{display:block;font-size:13px;font-weight:500;color:var(--muted);margin-top:2px}
+.wz-triage-chips{display:flex;flex-wrap:wrap;gap:8px}
+.wz-chip{background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:13.5px;color:var(--ink-2);cursor:pointer;transition:.14s}
+.wz-chip:hover{background:var(--primary-soft);border-color:var(--primary-line);color:var(--primary-ink)}
+.cb.flash{outline:3px solid var(--primary-line);outline-offset:2px;border-radius:12px}
 @media (max-width:760px){ .wz-duo{grid-template-columns:1fr} }
 /* ---------- v1.3.0-beta.6：测试页确认 / 已连好 / 缓存清理 ---------- */
 .wz-test-confirm{margin-top:2px;font-size:14.5px;color:var(--ink-2);line-height:1.8}
@@ -1033,6 +1037,12 @@ body.wiz-on .wiz{display:flex}
     <section class="wz-page active" id="wz-home">
       <h1 class="wz-h" style="margin-bottom:16px">这台电脑的打印机怎么了？</h1>
       <div id="wzHomeState" class="wz-statebar">正在自动检查这台电脑的打印机…</div>
+      <div id="wzTriage" class="wz-card" hidden style="margin:0 0 16px;padding:14px 16px">
+        <div class="wz-small" style="margin:0 0 8px"><b>不知道看哪条？</b>按这台电脑现在的情况，先看推荐：</div>
+        <div id="wzTriageList" class="wz-list" style="margin:0"></div>
+        <div class="wz-small" style="margin:12px 0 6px">或者直接点你看到的：</div>
+        <div id="wzSymptomChips" class="wz-triage-chips"></div>
+      </div>
       <div class="wz-cards">
         <button type="button" class="wz-opt major" id="wzHomePrimary">
           <span class="no">1</span>
@@ -2529,7 +2539,7 @@ function errEntryHTML(pair, filtering){
   if(e.wizardFix) actions += '<button type="button" class="btn btn-primary btn-sm" data-wizard-fix="1">打开「清空队列 / 恢复共享打印」 <span class="arr">→</span></button>';
   if(e.goto) actions += '<button type="button" class="btn btn-ghost btn-sm" data-goto="' + esc(e.goto) + '">' + esc(e.label || '去处理') + ' <span class="arr">→</span></button>';
   var codeCls = /^无/.test(e.code) ? 'code code-plain' : 'code';
-  return '<details class="cb"' + (filtering ? ' open' : '') + '>' +
+  return '<details class="cb" data-err-no="' + (pair.i + 1) + '"' + (filtering ? ' open' : '') + '>' +
     '<summary><span class="cb-no">' + (pair.i + 1) + '</span><span class="' + codeCls + '">' + esc(e.code) + '</span><span class="cb-title">' + esc(e.title) + '</span><span class="cb-where ' + w.c + '">' + w.t + '</span></summary>' +
     '<div class="cb-body"><p class="cb-cause"><b>原因：</b>' + esc(e.cause) + '</p>' +
     '<ol>' + steps + '</ol>' +
@@ -2568,6 +2578,36 @@ function renderErrorBook(){
   box.innerHTML = h;
 }
 $('#errSearch').addEventListener('input', function(){ ERR_STATE.q = this.value || ''; renderErrorBook(); });
+
+/* 按标题关键词找到速查条目编号（不硬编码序号，条目顺序变了也对得上） */
+function errNoByKey(key){
+  if(!key) return 0;
+  for(var i = 0; i < ERROR_BOOK.length; i++){
+    if((ERROR_BOOK[i].title || '').indexOf(key) >= 0) return i + 1;
+  }
+  return 0;
+}
+/* 打开错误速查并直接展开、滚动到第 no 条；search=true 时只把光标放到搜索框 */
+function openErrNo(no, search){
+  wzOpenPro('errors');
+  ERR_STATE.q = '';
+  var inp = $('#errSearch'); if(inp) inp.value = '';
+  renderErrorBook();
+  if(search){ if(inp) inp.focus(); return; }
+  setTimeout(function(){
+    var el = document.querySelector('#errorBook .cb[data-err-no="' + no + '"]');
+    if(!el) return;
+    el.open = true;
+    try{ el.scrollIntoView({block:'center'}); }catch(e){}
+    el.classList.add('flash');
+    setTimeout(function(){ el.classList.remove('flash'); }, 2400);
+  }, 60);
+}
+function openErrByKey(key){
+  var no = errNoByKey(key);
+  if(no) openErrNo(no, false);
+  else { ERR_STATE.q = key || ''; var inp = $('#errSearch'); if(inp) inp.value = ERR_STATE.q; wzOpenPro('errors'); }
+}
 
 /* ------------------------------------------------------------------ 导航 */
 var CRUMB = {home:['概览','总览体检'], probe:['网络','连通探测'], host:['主机端','主机端修复'], client:['客户端','Windows 客户端'], uos:['Linux','Linux 连接卡'], errors:['速查','错误速查'], drivers:['驱动','驱动仓库'], kit:['应急包','应急包导出'], logs:['日志','运行日志'], ledger:['修改','修改记录']};
@@ -2651,6 +2691,12 @@ document.addEventListener('click', function(e){
   if(qs){ quickSharePrinter(qs); return; }
   var qc = t.closest('[data-compat-quick]');
   if(qc){ quickCompat(qc); return; }
+  var errHit = t.closest('[data-err-key],[data-err-search]');
+  if(errHit){
+    if(errHit.getAttribute('data-err-search')) openErrNo(0, true);
+    else openErrByKey(errHit.getAttribute('data-err-key'));
+    return;
+  }
   var goEl = t.closest('[data-goto]');
   if(goEl){ go(goEl.dataset.goto); return; }
   var ippAddEl = t.closest('[data-ipp-add]');
@@ -2796,14 +2842,14 @@ var WZ = {
   client: { host: '', ports: {}, shares: [], mode: 'host', drivers: null, busy: false, lastShare: '', cupsOk: false, ippItems: [], lastQueue: '', lastModel: '', existing: [], connectedShares: {} },
   fix: { running: false },
   local: { running: false },
-  home: null, detectedAt: 0, detecting: false
+  home: null, detectedAt: 0, detecting: false, triageAt: 0
 };
 
 function wzGo(page){
   WZ.page = page;
   $$('.wz-page').forEach(function(p){ p.classList.toggle('active', p.id === 'wz-' + page); });
   try{ window.scrollTo(0, 0); }catch(e){}
-  if(page === 'home') wzDetectHome(true);
+  if(page === 'home'){ wzDetectHome(true); wzTriageLoad(false); }
   if(page === 'host') wzHostLoad(false);
   if(page === 'client'){
     if(!$('#wzClientMain').innerHTML) wzClientHostStep();
@@ -2827,6 +2873,46 @@ function wzWithStatus(cb){
 }
 
 function wzNote(text){ return '<div class="wz-note">' + text + '</div>'; }
+
+/* ---------------- 自动对症：按本机情况推荐错误速查条目 ---------------- */
+var TRIAGE_CHIPS = [
+  {t:'打印时只响、不出纸', key:'WPS / Word 等软件打印'},
+  {t:'文档卡在队列 / 一直正在打印', key:'文档卡在队列里'},
+  {t:'打印机显示脱机', key:'打印机显示「脱机」'},
+  {t:'找不到打印机', key:'添加时找不到打印机'},
+  {t:'有错误代码 0x…', search:true}
+];
+function wzTriageRender(d){
+  var box = $('#wzTriage'), list = $('#wzTriageList'), chips = $('#wzSymptomChips');
+  if(!box) return;
+  box.hidden = false;
+  if(chips && !chips.dataset.done){
+    chips.innerHTML = TRIAGE_CHIPS.map(function(c){
+      return '<button type="button" class="wz-chip" data-err-key="' + esc(c.key || '') + '"' + (c.search ? ' data-err-search="1"' : '') + '>' + esc(c.t) + '</button>';
+    }).join('');
+    chips.dataset.done = '1';
+  }
+  if(!list) return;
+  var sug = (d && d.suggestions) || [];
+  if(!sug.length){
+    list.innerHTML = '<p class="wz-small" style="margin:0">本机暂时没发现明显异常。如果打印有问题，直接点下面的现象：</p>';
+    return;
+  }
+  list.innerHTML = sug.map(function(s){
+    var no = errNoByKey(s.key);
+    return '<button type="button" class="wz-pick" data-err-key="' + esc(s.key || '') + '">' +
+      '<span><b>' + esc(s.title || '') + '</b><span class="sub">' + esc(s.why || '') + '</span></span>' +
+      '<span class="pm"><span class="arr">' + (no ? ('看第 ' + no + ' 条 →') : '看解法 →') + '</span></span></button>';
+  }).join('');
+}
+function wzTriageLoad(force){
+  if(!$('#wzTriage')) return;
+  if(!force && WZ.triageAt && (Date.now() - WZ.triageAt) < 10000) return;
+  WZ.triageAt = Date.now();
+  api('triage').then(function(r){
+    wzTriageRender(r && r.ok ? (r.data || {}) : null);
+  }).catch(function(){});
+}
 
 /* ---------------- 首页自动检测与一键修复本机打印机（S1） ---------------- */
 function wzDetectHome(force){
@@ -4017,6 +4103,7 @@ function refreshSilentOverview(){
 function init(){
   renderCompatList();
   if(document.body.classList.contains('wiz-on')) wzDetectHome(true);
+  wzTriageLoad(false);
   loadStatus(false).then(function(){
     heartbeat();
     setInterval(heartbeat, 5000);

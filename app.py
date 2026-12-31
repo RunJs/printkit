@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-打印急救箱 PrintKit v1.3.0-beta.11
+打印急救箱 PrintKit v1.3.0-beta.12
 ==========================================================
 单文件、免安装的 Windows 打印运维工具箱（纯 Python 标准库 + 系统自带 PowerShell）。
 
@@ -42,7 +42,7 @@ from kit_files import KIT_FILES, gbk_crlf
 
 APP_NAME = "打印急救箱"
 APP_ID = "PrintKit"
-VERSION = "1.3.0-beta.11"
+VERSION = "1.3.0-beta.12"
 DISPLAY_VERSION = "1.3.0 内测"
 IS_WINDOWS = os.name == "nt"
 
@@ -758,6 +758,54 @@ try {
     @{ name = "$($_.Name)"; driver = "$($_.DriverName)"; port = $port; host = $ph; portNumber = $pn; shared = [bool]$_.Shared; shareName = "$($_.ShareName)"; default = ("$($_.Name)" -eq $defName); status = "$($_.PrinterStatus)" }
   })
   Out-Json @{ ok = $true; items = $items; defaultName = $defName }
+""" + CATCH_TAIL
+
+
+TRIAGE_PS = r"""
+try {
+$out = @{}
+$sp = 'Missing'
+try { $sp = "$((Get-Service -Name Spooler -ErrorAction Stop).Status)" } catch {}
+$out.spooler = $sp
+$defName = ''
+try { $dv = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Windows' -Name Device -ErrorAction SilentlyContinue).Device; if($dv){ $defName = ("$dv" -split ',')[0] } } catch {}
+$out.defaultPrinter = $defName
+$printers = @()
+try {
+  $printers = @(Get-Printer -ErrorAction Stop | ForEach-Object {
+    @{ name = "$($_.Name)"; driver = "$($_.DriverName)"; port = "$($_.PortName)"; status = "$($_.PrinterStatus)"; shared = [bool]$_.Shared; default = ("$($_.Name)" -eq $defName) }
+  })
+} catch {}
+$out.printers = $printers
+$jobs = @()
+try {
+  $jobs = @(Get-CimInstance Win32_PrintJob -ErrorAction SilentlyContinue | ForEach-Object {
+    $sz = 0; try { $sz = [int64]$_.Size } catch {}
+    $pg = 0; try { $pg = [int]$_.TotalPages } catch {}
+    $sub = ''; try { if($_.TimeSubmitted){ $sub = ([datetime]$_.TimeSubmitted).ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+    @{ document = "$($_.Document)"; size = $sz; pages = $pg; submitted = $sub; printer = ("$($_.Name)" -replace ',\s*\d+$', '') }
+  })
+} catch {}
+$out.jobs = $jobs
+$apps = @()
+try {
+  Get-Process -Name wps, et, wpp, WINWORD -ErrorAction SilentlyContinue | ForEach-Object {
+    $st = ''; $hrs = 0
+    try { $dt = $_.StartTime; $st = $dt.ToString('yyyy-MM-dd HH:mm:ss'); $hrs = [math]::Round(((Get-Date) - $dt).TotalHours, 1) } catch {}
+    @{ name = "$($_.ProcessName)"; pid = $_.Id; start = $st; hours = $hrs; title = "$($_.MainWindowTitle)" }
+  }
+} catch {}
+$out.apps = $apps
+$out.defChanges = 0; $out.lastDefChange = ''
+try {
+  $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Admin'; Id = 823; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 40 -ErrorAction SilentlyContinue)
+  $out.defChanges = $ev.Count
+  if($ev.Count -gt 0){ $out.lastDefChange = $ev[0].TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') }
+} catch {}
+$out.errEvents = 0
+try { $out.errEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Admin'; Level = 1, 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 10 -ErrorAction SilentlyContinue).Count } catch {}
+$out.ok = $true
+Out-Json $out
 """ + CATCH_TAIL
 
 SHARE_PRINTER_PS = r"""
@@ -2618,6 +2666,89 @@ def api_printers(a):
     return {"ok": True, "data": {"items": res.get("items") or [], "defaultName": _s(res.get("defaultName"))}}
 
 
+TRIAGE_APP_LABELS = {"wps": "WPS 文字", "et": "WPS 表格", "wpp": "WPS 演示", "winword": "Word"}
+
+
+def _triage_build(res):
+    """根据本机实时状态，把用户最可能遇到的问题对应到错误速查条目（只给建议，不替用户操作）。"""
+    jobs = res.get("jobs") or []
+    printers = res.get("printers") or []
+    real = _real_printers(printers)
+    spooler = _s(res.get("spooler"))
+    def_changes = int(res.get("defChanges") or 0)
+    # 正在运行的 WPS / Word：取“有窗口且运行最久”的那个作为主进程
+    apps = []
+    for x in (res.get("apps") or []):
+        nm = _s(x.get("name")).lower()
+        if nm in TRIAGE_APP_LABELS:
+            apps.append({
+                "name": nm, "pid": x.get("pid"), "title": _s(x.get("title")),
+                "hours": float(x.get("hours") or 0),
+            })
+    with_win = [x for x in apps if x["title"]]
+    main_app = max(with_win or apps, key=lambda x: x["hours"]) if apps else None
+    app_hours = main_app["hours"] if main_app else 0.0
+    app_label = TRIAGE_APP_LABELS.get(main_app["name"], "WPS / Word") if main_app else ""
+    tiny = [j for j in jobs
+            if 0 < int(j.get("size") or 0) < 4096 and int(j.get("pages") or 0) >= 1]
+
+    def add(items, level, key, title, why):
+        items.append({"level": level, "key": key, "title": title, "why": why})
+
+    sug = []
+    if spooler and spooler != "Running":
+        add(sug, "err", "后台处理程序服务没有运行", "打印服务没有运行（%s）" % spooler,
+            "所有打印都会失败。先清空队列并重启打印服务。")
+    if tiny:
+        t = tiny[0]
+        add(sug, "warn", "WPS / Word 等软件打印",
+            "队列里有个几乎空的作业（%d 字节）" % int(t.get("size") or 0),
+            "正常一页至少几 KB。文档「%s」的作业几乎是空的，是软件打印状态异常，不是打印机坏；关掉全部 WPS / Word 重开再打。"
+            % (_s(t.get("document"))[:28] or "未命名"))
+    if real and any("offline" in _s(p.get("status")).lower() for p in real):
+        add(sug, "warn", "打印机显示「脱机」", "有一台打印机处于脱机",
+            "打印机没开机、休眠、线松，或勾了「脱机使用打印机」。")
+    if not real:
+        add(sug, "warn", "添加时找不到打印机", "没找到真实打印机",
+            "可能没插好、被禁用或驱动没装。点下面第 1 项自动找回。")
+    elif jobs and not tiny:
+        add(sug, "info", "文档卡在队列里", "队列里有 %d 个任务还没打完" % len(jobs),
+            "先看打印机是否缺纸、卡纸、没开机；都正常就清空队列并重启打印服务。")
+    if main_app and (app_hours >= 6 or (app_hours >= 2 and def_changes > 0)):
+        why = "%s 已连续运行 %.1f 小时" % (app_label, app_hours)
+        if def_changes > 0:
+            why += "，最近 24 小时默认打印机改过 %d 次" % def_changes
+        why += "。如果刚从它打印时只响、不出纸，多半是它状态异常：保存文档，关掉全部 WPS / Word 重开再打。"
+        add(sug, "info", "WPS / Word 等软件打印",
+            "怀疑 %s 长时间运行，打印状态可能失效" % app_label, why)
+    # 同一个速查条目只保留最先命中的一条
+    seen, out = set(), []
+    for s in sug:
+        if s["key"] in seen:
+            continue
+        seen.add(s["key"])
+        out.append(s)
+    facts = {
+        "spooler": spooler, "realPrinters": len(real), "jobs": len(jobs),
+        "tinyJobs": len(tiny), "defChanges": def_changes,
+        "lastDefChange": _s(res.get("lastDefChange")),
+        "wpsHours": app_hours, "wpsApp": app_label,
+        "errEvents": int(res.get("errEvents") or 0),
+    }
+    return out, facts
+
+
+def api_triage(a):
+    """自动对症：读当前打印机/队列/最近改默认打印机/WPS 运行时长，给出建议先看的错误速查条目。"""
+    res = run_ps(TRIAGE_PS, timeout=30)
+    if not res.get("ok"):
+        return {"ok": False, "message": "读取本机状态失败", "error": res.get("error")}
+    sug, facts = _triage_build(res)
+    if sug:
+        log_info("自动对症：%s" % "；".join("%s（%s）" % (s["title"], s["key"]) for s in sug[:3]))
+    return {"ok": True, "data": {"suggestions": sug, "facts": facts}}
+
+
 def api_share_printer(a):
     printer = _s(a.get("printer"))
     share = _s(a.get("share"))
@@ -3870,6 +4001,7 @@ ACTIONS = {
     "test_page": api_test_page,
     "host_prepare": api_host_prepare,
     "detect": api_detect,
+    "triage": api_triage,
     "local_fix": api_local_fix,
     "driver_update": api_driver_update,
     "diag_card": api_diag_card,
