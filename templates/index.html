@@ -603,8 +603,6 @@ body.wiz-on .wiz{display:flex}
 .wz-quick-txt{flex:1;min-width:220px}
 .wz-quick-txt b{display:block;font-size:15.5px;color:var(--ink);line-height:1.5}
 .wz-quick-txt span{display:block;font-size:13.5px;color:var(--muted);line-height:1.6;margin-top:2px}
-.wz-tidy{border-left-color:var(--amber)}
-#wzTidyList{color:var(--ink-2);line-height:1.75}
 .wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-opt.active .go{color:var(--green)}
 .wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
@@ -630,6 +628,19 @@ body.wiz-on .wiz{display:flex}
 .wz-pick.static:hover{border-color:var(--line);background:var(--surface);box-shadow:none}
 .wz-done .wz-manual{margin-top:12px}
 .wz-done .wz-manual summary{color:var(--primary-ink)}
+/* ---------- v1.3.0-beta.19：专业模式·打印机整理（小彩蛋，默认折叠） ---------- */
+.candy{margin-top:22px;border:1px solid var(--line-2);border-radius:12px;background:var(--bg);padding:0 16px}
+.candy>summary{cursor:pointer;padding:11px 0;font-size:13.5px;font-weight:600;color:var(--muted);list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+.candy>summary::-webkit-details-marker{display:none}
+.candy>summary::before{content:"+";font-family:var(--sans);font-weight:700;color:var(--primary);width:12px}
+.candy[open]>summary::before{content:"–"}
+.candy>summary:hover{color:var(--ink)}
+.candy-body{padding:0 0 12px}
+.candy-h{font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 2px}
+.candy-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line-2)}
+.candy-row .txt{flex:1;min-width:220px;font-size:14px;color:var(--ink-2);line-height:1.6}
+.candy-row .txt b{color:var(--ink);font-weight:600}
+.candy-note{font-size:12.5px;color:var(--muted);line-height:1.65;margin:8px 0 0}
 </style>
 </head>
 <body class="wiz-on">
@@ -684,6 +695,11 @@ body.wiz-on .wiz{display:flex}
 
         <div class="section-head"><h3>体检报告</h3><span id="overviewStamp">尚未体检</span></div>
         <div id="overviewResult" class="report empty">正在体检…</div>
+
+        <details class="candy" id="candyBox">
+          <summary>打印机整理（小彩蛋：改型号名 · 换厂商图标）</summary>
+          <div class="candy-body" id="candyBody"><p class="candy-note">展开后读取本机打印机…</p></div>
+        </details>
       </section>
 
       <!-- 02 连通探测 -->
@@ -1081,11 +1097,6 @@ body.wiz-on .wiz{display:flex}
         <div class="wz-quick-txt"><b>打印卡住 / 队列有任务？</b><span>先看是否卡纸、缺纸、没开机；多数情况下清空队列并重启服务就能恢复。</span></div>
         <button type="button" class="wz-btn" id="wzHomeFixBtn">清空队列 + 重启打印服务 <span class="arr">→</span></button>
         <div id="wzHomeFoldRes" class="wz-tiny"></div>
-      </div>
-      <div class="wz-card wz-quick wz-tidy" id="wzTidy" hidden>
-        <div class="wz-quick-txt"><b id="wzTidyTitle">有打印机名字只有 IP 地址</b><span id="wzTidyList"></span></div>
-        <button type="button" class="wz-btn" id="wzTidyBtn">改成「型号 (IP)」<span class="arr">→</span></button>
-        <div id="wzTidyRes" class="wz-tiny" style="flex-basis:100%"></div>
       </div>
       <button type="button" class="wz-errlink" id="wzErrLink">
         <span><b>还是不行？打开错误速查</b><span class="sub">按现象或错误码查，点进去自动展开对应条目</span></span>
@@ -1514,17 +1525,14 @@ function renderOverview(res){
       var stPill = p.offline ? statusPill('脱机', 'bad') : (p.status === 'Normal' ? statusPill('正常', 'ok') : statusPill(p.status || '未知', 'warn'));
       var sh = p.shared ? statusPill('共享为 ' + (p.shareName || '—'), 'blue') : '<span class="muted">—</span>';
       var dupTag = dupSet[deviceKey(p)] ? ' <span class="tag">重复</span>' : '';
-      var ico = isVirtualPrinter(p) ? '<span class="muted">—</span>'
-        : '<button type="button" class="btn btn-ghost btn-sm" data-printer-icon="' + esc(p.name) + '" title="从厂商驱动里取图标，做成设备元数据包，让控制面板「设备和打印机」显示厂商图标（可改回）">换上厂商图标</button>';
-      return '<tr><td><b>' + esc(p.name) + '</b>' + (p.default ? ' <span class="tag">默认</span>' : '') + dupTag + '</td><td>' + esc(p.driver || '—') + '</td><td class="mono">' + esc(p.port || '—') + '</td><td>' + stPill + '</td><td>' + sh + '</td><td>' + ico + '</td></tr>';
+      return '<tr><td><b>' + esc(p.name) + '</b>' + (p.default ? ' <span class="tag">默认</span>' : '') + dupTag + '</td><td>' + esc(p.driver || '—') + '</td><td class="mono">' + esc(p.port || '—') + '</td><td>' + stPill + '</td><td>' + sh + '</td></tr>';
     }).join('');
   }
-  var tblHead = '<thead><tr><th>名称</th><th>驱动</th><th>端口</th><th>状态</th><th>共享</th><th>厂商图标</th></tr></thead>';
+  var tblHead = '<thead><tr><th>名称</th><th>驱动</th><th>端口</th><th>状态</th><th>共享</th></tr></thead>';
   var prTitle = uniqueP.length + ' 台' + (dupN ? '（另有 ' + dupN + ' 个重复/残留队列）' : '');
   var prHtml = '<div class="rcard" style="margin-bottom:16px"><h5>能出纸的打印机 <em>' + prTitle + '</em></h5>';
   if(realP.length){
     prHtml += '<div class="tbl-wrap"><table class="tbl">' + tblHead + '<tbody>' + printerRows(realP) + '</tbody></table></div>';
-    prHtml += '<p class="hint" style="margin:10px 0 0">「换上厂商图标」：从厂商驱动/软件里取产品图标，做成 Windows 设备元数据包，控制面板「设备和打印机」里的图标就从通用打印机变成厂商图标。不想要了可在「修改记录」还原。</p>';
     if(dupN) prHtml += '<p class="hint" style="margin:10px 0 0">标「重复」的队列与其它队列指向同一台设备，多半是以前连接留下的；不用的话在 Windows 设置里删掉即可，不影响在用的那台。</p>';
   } else {
     prHtml += '<div class="empty-state">没有检测到能出纸的打印机。</div>';
@@ -1599,6 +1607,59 @@ function applyPrinterIcon(btn){
     }
   }).catch(function(){
     btn.disabled = false; btn.innerHTML = old;
+    toast('请求失败，请稍后再试', 'err');
+  });
+}
+
+/* ---- 专业模式·小彩蛋「打印机整理」：全部按需展开，只影响外观不影响打印 ---- */
+function candyRender(){
+  var box = $('#candyBody');
+  if(!box) return;
+  box.innerHTML = '<p class="candy-note">正在读取本机打印机…</p>';
+  api('detect').then(function(r){
+    if(!r.ok){ box.innerHTML = '<p class="candy-note">读取失败：' + esc(r.error || r.message || '') + '</p>'; return; }
+    var d = r.data || {}, tidy = d.tidy || [], ps = d.printers || [];
+    var h = '<div class="candy-h">① 名字只有 IP 的打印机 → 改成「型号 (IP)」</div>';
+    if(tidy.length){
+      h += tidy.map(function(x){
+        return '<div class="candy-row"><span class="txt"><b>' + esc(x.name) + '</b> → ' + esc(x.newName) + '</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-candy-tidy="' + esc(x.name) + '">改成「型号 (IP)」</button></div>';
+      }).join('');
+    } else {
+      h += '<p class="candy-note">没有名字只有 IP 的打印机，这项不用动。</p>';
+    }
+    h += '<div class="candy-h">② 控制面板里的厂商图标（设备元数据，实验性）</div>';
+    if(ps.length){
+      h += ps.map(function(p){
+        return '<div class="candy-row"><span class="txt"><b>' + esc(p.name) + '</b>　' + esc(p.driver || '') + '</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-printer-icon="' + esc(p.name) + '">换上厂商图标</button></div>';
+      }).join('');
+    } else {
+      h += '<p class="candy-note">没有检测到能出纸的打印机。</p>';
+    }
+    h += '<p class="candy-note">这两项是小彩蛋，只影响外观、不影响打印；做过的修改都可以在「修改记录」里还原。厂商图标是实验功能：部分 Windows 版本或驱动下可能不显示，不生效无需理会。</p>';
+    box.innerHTML = h;
+  }).catch(function(){ box.innerHTML = '<p class="candy-note">读取失败，请稍后再试。</p>'; });
+}
+
+function candyTidyRun(btn){
+  if(!btn || btn.disabled) return;
+  var old = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="wz-spin"></span>改名中…';
+  api('tidy_printer_names', {}).then(function(r){
+    if(r.ok){
+      toast(r.message || '已改成「型号 (IP)」', 'ok');
+      refreshSilentOverview();
+      candyRender();
+      return;
+    }
+    btn.disabled = false;
+    btn.innerHTML = old;
+    toast((r.message || '改名失败') + (r.error ? '：' + r.error : ''), 'warn');
+  }).catch(function(){
+    btn.disabled = false;
+    btn.innerHTML = old;
     toast('请求失败，请稍后再试', 'err');
   });
 }
@@ -2738,6 +2799,8 @@ document.addEventListener('click', function(e){
   if(qs){ quickSharePrinter(qs); return; }
   var pi = t.closest('[data-printer-icon]');
   if(pi){ applyPrinterIcon(pi); return; }
+  var ct = t.closest('[data-candy-tidy]');
+  if(ct){ candyTidyRun(ct); return; }
   var qc = t.closest('[data-compat-quick]');
   if(qc){ quickCompat(qc); return; }
   var errHit = t.closest('[data-err-key],[data-err-search]');
@@ -2970,8 +3033,6 @@ function wzDetectHome(force){
       if(hero1) hero1.className = 'wz-opt major wz-hero bad';
       var ic1 = $('#wzHomeStateIcon');
       if(ic1) ic1.textContent = '!';
-      var tdy = $('#wzTidy');
-      if(tdy) tdy.hidden = true;
       if(sb){
         sb.innerHTML = '<b>自动检查没成功：</b>' + esc(r.error || r.message || '') + '。点这里再查一次。';
       }
@@ -3029,52 +3090,6 @@ function wzRenderHome(d){
       hostHint.textContent = '这台电脑现在没有可用打印机，先点上面把它找回来';
     }
   }
-  wzTidyRender(d.tidy || []);
-}
-
-/* ---- 名字只有 IP 的打印机：一键改成「型号 (IP)」，多台同型号也分得清 ---- */
-function wzTidyRender(list){
-  var box = $('#wzTidy');
-  if(!box) return;
-  WZ.tidy = list || [];
-  if(!WZ.tidy.length){ box.hidden = true; return; }
-  box.hidden = false;
-  var t = $('#wzTidyTitle'), l = $('#wzTidyList'), res = $('#wzTidyRes');
-  if(t) t.textContent = '有 ' + WZ.tidy.length + ' 台打印机名字只有 IP，认不出是哪台';
-  if(l){
-    l.innerHTML = WZ.tidy.slice(0, 4).map(function(x){
-      return esc(x.name) + ' → ' + esc(x.newName);
-    }).join('<br>') + (WZ.tidy.length > 4 ? '<br>…另有 ' + (WZ.tidy.length - 4) + ' 台' : '');
-  }
-  if(res) res.textContent = '';
-}
-
-function wzTidyRun(){
-  var btn = $('#wzTidyBtn'), res = $('#wzTidyRes');
-  if(!btn || btn.disabled) return;
-  btn.disabled = true;
-  var old = btn.innerHTML;
-  btn.innerHTML = '<span class="wz-spin"></span>正在改名…';
-  api('tidy_printer_names', {}).then(function(r){
-    btn.disabled = false;
-    btn.innerHTML = old;
-    if(r.ok){
-      toast('已改成「型号 (IP)」', 'ok');
-      WZ.detectedAt = 0;
-      wzDetectHome(true);
-      return;
-    }
-    if(res){
-      var lines = (r.lines || []).slice(0, 6);
-      res.innerHTML = '<b>' + esc(r.message || '改名没成功') + '</b>' + (r.error ? '：' + esc(r.error) : '') +
-        (lines.length ? '<br>' + lines.map(esc).join('<br>') : '');
-    }
-    if(r.data && r.data.renamed && r.data.renamed.length){ WZ.detectedAt = 0; }
-  }).catch(function(){
-    btn.disabled = false;
-    btn.innerHTML = old;
-    if(res) res.textContent = '改名请求失败，请稍后再试。';
-  });
 }
 
 function wzOpenLocal(){
@@ -4164,12 +4179,12 @@ function wzInit(){
   if(llink) llink.addEventListener('click', function(){ wzOpenPro('ledger'); });
   var elink = $('#wzErrLink');
   if(elink) elink.addEventListener('click', function(){ wzOpenPro('errors'); });
-  var tbtn = $('#wzTidyBtn');
-  if(tbtn) tbtn.addEventListener('click', wzTidyRun);
   $('#wzPro').addEventListener('click', function(){ wzOpenPro('home'); });
   $('#wzPro2').addEventListener('click', function(){ wzOpenPro('home'); });
   $('#wzQuit').addEventListener('click', function(){ exitApp(); });
   $('#btnWizard').addEventListener('click', wzOpenWizard);
+  var cbox = $('#candyBox');
+  if(cbox) cbox.addEventListener('toggle', function(){ if(this.open) candyRender(); });
   /* 专业模式 · 修改记录页 */
   var ll = $('#ledgerList');
   if(ll) ll.addEventListener('click', function(e){

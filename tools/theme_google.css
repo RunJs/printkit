@@ -595,8 +595,6 @@ body.wiz-on .wiz{display:flex}
 .wz-quick-txt{flex:1;min-width:220px}
 .wz-quick-txt b{display:block;font-size:15.5px;color:var(--ink);line-height:1.5}
 .wz-quick-txt span{display:block;font-size:13.5px;color:var(--muted);line-height:1.6;margin-top:2px}
-.wz-tidy{border-left-color:var(--amber)}
-#wzTidyList{color:var(--ink-2);line-height:1.75}
 .wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-opt.active .go{color:var(--green)}
 .wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
@@ -622,3 +620,16 @@ body.wiz-on .wiz{display:flex}
 .wz-pick.static:hover{border-color:var(--line);background:var(--surface);box-shadow:none}
 .wz-done .wz-manual{margin-top:12px}
 .wz-done .wz-manual summary{color:var(--primary-ink)}
+/* ---------- v1.3.0-beta.19：专业模式·打印机整理（小彩蛋，默认折叠） ---------- */
+.candy{margin-top:22px;border:1px solid var(--line-2);border-radius:12px;background:var(--bg);padding:0 16px}
+.candy>summary{cursor:pointer;padding:11px 0;font-size:13.5px;font-weight:600;color:var(--muted);list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+.candy>summary::-webkit-details-marker{display:none}
+.candy>summary::before{content:"+";font-family:var(--sans);font-weight:700;color:var(--primary);width:12px}
+.candy[open]>summary::before{content:"–"}
+.candy>summary:hover{color:var(--ink)}
+.candy-body{padding:0 0 12px}
+.candy-h{font-size:13px;font-weight:700;color:var(--muted);margin:12px 0 2px}
+.candy-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line-2)}
+.candy-row .txt{flex:1;min-width:220px;font-size:14px;color:var(--ink-2);line-height:1.6}
+.candy-row .txt b{color:var(--ink);font-weight:600}
+.candy-note{font-size:12.5px;color:var(--muted);line-height:1.65;margin:8px 0 0}
