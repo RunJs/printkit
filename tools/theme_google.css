@@ -495,7 +495,7 @@ body.wiz-on .wiz{display:flex}
 .wz-home-foot button:hover{background:var(--primary-soft-2)}
 .wz-errlink{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin:14px 0 0;box-shadow:var(--shadow-1);transition:.15s}
 .wz-errlink:hover{border-color:var(--primary-line);background:var(--primary-soft-2)}
-.wz-errlink b{display:block;font-size:16px;color:var(--ink)}
+.wz-errlink b{display:block;font-size:15px;color:var(--ink)}
 .wz-errlink .sub{display:block;font-size:13px;color:var(--muted);font-weight:500;margin-top:2px}
 .wz-errlink .arr{color:var(--primary);font-weight:700;font-size:18px}
 .wz-card{background:var(--surface);border:1px solid var(--line-2);border-radius:16px;padding:24px 26px;box-shadow:var(--shadow-1)}
@@ -588,13 +588,13 @@ body.wiz-on .wiz{display:flex}
 .wz-hero .txt .wz-hero-hint{display:block;font-size:14.5px;color:var(--muted);line-height:1.6}
 .wz-duo{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .wz-duo .wz-opt{padding:16px 18px;gap:10px;align-items:center}
-.wz-duo .wz-opt .txt b{font-size:17px;line-height:1.45;margin-bottom:2px}
+.wz-duo .wz-opt .txt b{font-size:19px;line-height:1.4;margin-bottom:2px}
 .wz-duo .wz-opt .txt span{font-size:13.5px;line-height:1.6}
 .wz-duo .wz-opt .go{font-size:18px}
 .wz-quick{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:16px;padding:14px 18px;border-left:4px solid var(--primary)}
 .wz-quick-txt{flex:1;min-width:220px}
-.wz-quick-txt b{display:block;font-size:15.5px;color:var(--ink);line-height:1.5}
-.wz-quick-txt span{display:block;font-size:13.5px;color:var(--muted);line-height:1.6;margin-top:2px}
+.wz-quick-txt b{display:block;font-size:15px;color:var(--ink);line-height:1.5}
+.wz-quick-txt span{display:block;font-size:13px;color:var(--muted);line-height:1.6;margin-top:2px}
 .wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-opt.active .go{color:var(--green)}
 .wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
@@ -633,3 +633,4 @@ body.wiz-on .wiz{display:flex}
 .candy-row .txt{flex:1;min-width:220px;font-size:14px;color:var(--ink-2);line-height:1.6}
 .candy-row .txt b{color:var(--ink);font-weight:600}
 .candy-note{font-size:12.5px;color:var(--muted);line-height:1.65;margin:8px 0 0}
+.candy-note.candy-ok{color:var(--green-ink)}
