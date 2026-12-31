@@ -578,17 +578,31 @@ body.wiz-on .wiz{display:flex}
   .wz-row .wz-big{width:100%}
 }
 
-/* ---------- v1.2 首页重排 / S1 本机找回 / 修改记录 ---------- */
-.wz-statebar{display:block;background:var(--surface);border:1px solid var(--line-2);border-left:4px solid var(--faint);border-radius:12px;padding:13px 17px;font-size:15.5px;line-height:1.8;margin:0 0 18px;color:var(--ink-2);box-shadow:var(--shadow-1)}
-.wz-statebar.ok{border-color:var(--green-line);border-left-color:var(--green);background:var(--green-soft);color:var(--green-ink)}
-.wz-statebar.warn{border-color:var(--amber-line);border-left-color:var(--amber);background:var(--amber-soft);color:#7A4B00}
-.wz-statebar.bad{border-color:var(--red-line);border-left-color:var(--red);background:var(--red-soft);color:var(--red-ink)}
-.wz-statebar b{font-weight:700}
+/* ---------- v1.3.0-beta.15：首页状态卡合一 ---------- */
+.wz-hero{align-items:center;gap:18px;padding:22px 24px;border-left:4px solid var(--faint)}
+.wz-hero-ic{flex:0 0 46px;width:46px;height:46px;border-radius:50%;background:var(--faint);color:#fff;display:grid;place-items:center;font:700 21px/1 var(--sans)}
+.wz-hero.ok{border-left-color:var(--green)}
+.wz-hero.ok .wz-hero-ic{background:var(--green)}
+.wz-hero.warn{border-left-color:var(--amber)}
+.wz-hero.warn .wz-hero-ic{background:var(--amber)}
+.wz-hero.bad{border-left-color:var(--red)}
+.wz-hero.bad .wz-hero-ic{background:var(--red)}
+.wz-hero .txt .wz-hero-state{display:block;font-size:13.5px;font-weight:700;letter-spacing:.01em;line-height:1.5;margin-bottom:3px;color:var(--muted)}
+.wz-hero.ok .txt .wz-hero-state{color:var(--green-ink)}
+.wz-hero.warn .txt .wz-hero-state{color:#7A4B00}
+.wz-hero.bad .txt .wz-hero-state{color:var(--red-ink)}
+.wz-hero .txt b{font-size:23px;line-height:1.35;margin-bottom:3px}
+.wz-hero .txt .wz-hero-model{display:block;font-size:14.5px;color:var(--muted);line-height:1.5;margin-bottom:5px}
+.wz-hero .txt .wz-hero-hint{display:block;font-size:14.5px;color:var(--muted);line-height:1.6}
 .wz-duo{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.wz-duo .wz-opt{padding:18px 20px;gap:14px;align-items:flex-start}
-.wz-duo .wz-opt .no{flex-basis:40px;width:40px;height:40px;font-size:17px}
-.wz-duo .wz-opt .txt b{font-size:18px}
-.wz-duo .wz-opt .txt span{font-size:14px}
+.wz-duo .wz-opt{padding:16px 18px;gap:10px;align-items:center}
+.wz-duo .wz-opt .txt b{font-size:17px;line-height:1.45;margin-bottom:2px}
+.wz-duo .wz-opt .txt span{font-size:13.5px;line-height:1.6}
+.wz-duo .wz-opt .go{font-size:18px}
+.wz-quick{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:16px;padding:14px 18px;border-left:4px solid var(--primary)}
+.wz-quick-txt{flex:1;min-width:220px}
+.wz-quick-txt b{display:block;font-size:15.5px;color:var(--ink);line-height:1.5}
+.wz-quick-txt span{display:block;font-size:13.5px;color:var(--muted);line-height:1.6;margin-top:2px}
 .wz-opt.active{border-color:var(--primary);background:#F4F8FE;box-shadow:0 0 0 2px rgba(26,115,232,.12)}
 .wz-opt.active .go{color:var(--green)}
 .wz-fold{margin-top:16px;background:var(--bg);border:1px solid var(--line-2);border-radius:12px;padding:0 16px}
@@ -1035,37 +1049,39 @@ body.wiz-on .wiz{display:flex}
   </header>
   <main class="wz-body">
 
-    <!-- 首页：按真实痛点重排（v1.2） -->
+    <!-- 首页：状态卡合一（v1.3.0-beta.15） -->
     <section class="wz-page active" id="wz-home">
       <h1 class="wz-h" style="margin-bottom:16px">这台电脑的打印机怎么了？</h1>
-      <div id="wzHomeState" class="wz-statebar">正在自动检查这台电脑的打印机…</div>
       <div id="wzTriage" hidden></div>
       <div class="wz-cards">
-        <button type="button" class="wz-opt major" id="wzHomePrimary">
-          <span class="no">1</span>
-          <span class="txt"><b id="wzHomePrimaryTitle">我插着打印机，但打印时找不到它</b><span id="wzHomePrimaryHint">检查电源、连接和驱动，能修的直接修好</span></span>
+        <button type="button" class="wz-opt major wz-hero" id="wzHomePrimary">
+          <span class="wz-hero-ic" id="wzHomeStateIcon">…</span>
+          <span class="txt">
+            <span class="wz-hero-state" id="wzHomeState">正在自动检查这台电脑的打印机…</span>
+            <b id="wzHomePrimaryTitle">这台电脑的打印机</b>
+            <span class="wz-hero-model" id="wzHomePrimaryModel" hidden></span>
+            <span class="wz-hero-hint" id="wzHomePrimaryHint">检查电源、连接和驱动，能修的直接修好</span>
+          </span>
           <span class="go">→</span>
         </button>
         <div class="wz-duo">
           <button type="button" class="wz-opt" id="wzHomeHost" data-wz-go="host">
-            <span class="no">2</span>
             <span class="txt"><b>把这台电脑的打印机共享给其他电脑</b><span id="wzHomeHostHint">自动开共享、兼容和防火墙</span></span>
             <span class="go">→</span>
           </button>
           <button type="button" class="wz-opt" id="wzHomeClient" data-wz-go="client">
-            <span class="no">3</span>
             <span class="txt"><b>连其他电脑的打印机</b><span id="wzHomeClientHint">自动找局域网打印机，点一下就连</span></span>
             <span class="go">→</span>
           </button>
         </div>
       </div>
-      <div class="wz-card" id="wzQuickFix" style="margin-top:16px;padding:16px 18px;border-left:4px solid var(--primary)">
-        <div class="wz-small" style="margin:0 0 10px"><b>打印卡住 / 队列有任务？</b><br>先看打印机是否卡纸、缺纸、没开机。多数情况下，清空队列并重启打印服务就能恢复。</div>
+      <div class="wz-card wz-quick" id="wzQuickFix">
+        <div class="wz-quick-txt"><b>打印卡住 / 队列有任务？</b><span>先看是否卡纸、缺纸、没开机；多数情况下清空队列并重启服务就能恢复。</span></div>
         <button type="button" class="wz-btn" id="wzHomeFixBtn">清空队列 + 重启打印服务 <span class="arr">→</span></button>
-        <div id="wzHomeFoldRes" class="wz-tiny" style="margin-top:8px"></div>
+        <div id="wzHomeFoldRes" class="wz-tiny"></div>
       </div>
       <button type="button" class="wz-errlink" id="wzErrLink">
-        <span><b>还是不行？打开错误速查</b><span class="sub">常见打印报错，按现象或错误代码查；点进去自动展开对应条目</span></span>
+        <span><b>还是不行？打开错误速查</b><span class="sub">按现象或错误码查，点进去自动展开对应条目</span></span>
         <span class="arr">→</span>
       </button>
       <div class="wz-home-foot">
@@ -2903,15 +2919,21 @@ function wzDetectHome(force){
   WZ.detecting = true;
   var sb = $('#wzHomeState');
   if(sb && (!WZ.home || force)){
-    sb.className = 'wz-statebar';
+    var hero0 = $('#wzHomePrimary');
+    if(hero0) hero0.className = 'wz-opt major wz-hero';
+    var ic0 = $('#wzHomeStateIcon');
+    if(ic0) ic0.innerHTML = '<span class="wz-spin" style="margin:0;border-color:rgba(255,255,255,.4);border-top-color:#fff"></span>';
     sb.textContent = '正在自动检查这台电脑的打印机…';
   }
   api('detect').then(function(r){
     WZ.detecting = false;
     if(!r.ok){
+      var hero1 = $('#wzHomePrimary');
+      if(hero1) hero1.className = 'wz-opt major wz-hero bad';
+      var ic1 = $('#wzHomeStateIcon');
+      if(ic1) ic1.textContent = '!';
       if(sb){
-        sb.className = 'wz-statebar bad';
-        sb.innerHTML = '<b>自动检查没成功：</b>' + esc(r.error || r.message || '') + '。可以点下面第 1 个按钮再查一次。';
+        sb.innerHTML = '<b>自动检查没成功：</b>' + esc(r.error || r.message || '') + '。点这里再查一次。';
       }
       return;
     }
@@ -2923,27 +2945,38 @@ function wzDetectHome(force){
 
 function wzRenderHome(d){
   var issue = d.issue || {};
+  var ok = issue.code === 'ok';
+  var cls = ok ? 'ok' : (issue.severity === 'err' ? 'bad' : 'warn');
+  var hero = $('#wzHomePrimary');
+  if(hero) hero.className = 'wz-opt major wz-hero ' + cls;
+  var ic = $('#wzHomeStateIcon');
+  if(ic) ic.textContent = ok ? '✓' : '!';
   var sb = $('#wzHomeState');
   if(sb){
-    var cls = issue.code === 'ok' ? 'ok' : (issue.severity === 'err' ? 'bad' : 'warn');
     var txt;
-    if(issue.code === 'ok'){
-      txt = '<b>✓ 自动检查结果：</b>' + esc(issue.title || '打印机正常') + (issue.detail ? '。' + esc(issue.detail) : (issue.homeHint ? '。' + esc(issue.homeHint) : ''));
+    if(ok){
+      txt = (issue.isDefault ? '默认打印机 · ' : '') + '状态正常，可以直接打印';
     } else {
-      txt = '<b>自动检查结果：</b>' + esc(issue.title || '打印机有问题') + (issue.detail ? '。' + esc(issue.detail) : '');
+      txt = '自动检查结果：' + esc(issue.title || '打印机有问题');
     }
     if(d.admin === false){
       txt += '<br><span style="color:var(--red-ink)">⚠ 现在不是管理员权限，按钮可能修不了。请点右上角「退出程序」，重新双击打开，在弹窗里点「是」。</span>';
     }
-    sb.className = 'wz-statebar ' + cls;
     sb.innerHTML = txt;
   }
-  var t = $('#wzHomePrimaryTitle'), hnt = $('#wzHomePrimaryHint');
-  if(t) t.textContent = issue.homeTitle || '我插着打印机，但打印时找不到它';
+  var t = $('#wzHomePrimaryTitle'), hnt = $('#wzHomePrimaryHint'), mdl = $('#wzHomePrimaryModel');
+  if(t) t.textContent = ok ? (issue.printerName || '这台电脑的打印机') : (issue.homeTitle || '我插着打印机，但打印时找不到它');
+  if(mdl){
+    var drv = '';
+    if(ok){
+      var ps = d.printers || [];
+      for(var i = 0; i < ps.length; i++){ if(ps[i].name === issue.printerName){ drv = ps[i].driver || ''; break; } }
+    }
+    mdl.textContent = drv ? ('型号：' + drv) : '';
+    mdl.hidden = !drv;
+  }
   if(hnt){
-    hnt.textContent = (issue.code === 'ok' && !issue.homeHint)
-      ? '点这里打一张测试页确认，或者再检查一次'
-      : (issue.homeHint || '点这里，程序帮你检查并修复');
+    hnt.textContent = ok ? '点这里打一张测试页，或重新检查' : (issue.homeHint || '点这里，程序帮你检查并修复');
   }
   var hostHint = $('#wzHomeHostHint');
   if(hostHint){
@@ -2953,7 +2986,7 @@ function wzRenderHome(d){
     } else if(real.length){
       hostHint.textContent = '点这里，一键共享给同事的电脑';
     } else {
-      hostHint.textContent = '这台电脑现在没有可用打印机，先点上面第 1 项把它找回来';
+      hostHint.textContent = '这台电脑现在没有可用打印机，先点上面把它找回来';
     }
   }
 }
